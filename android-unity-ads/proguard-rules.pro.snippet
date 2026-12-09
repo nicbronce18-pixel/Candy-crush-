@@ -1,0 +1,14 @@
+# Keep Unity LevelPlay & Unity Ads SDK classes in release APK/AAB builds (R8 / ProGuard)
+-keepattributes SourceFile,LineNumberTable
+-keepattributes JavascriptInterface
+-keep class com.unity3d.ads.** { *; }
+-keep class com.unity3d.services.** { *; }
+-keep class com.unity3d.mediation.** { *; }
+-keep class com.ironsource.** { *; }
+-dontwarn com.unity3d.services.**
+-dontwarn com.ironsource.**
+
+# Keep WebView JS bridge methods in UnityAdsManager
+-keepclassmembers class com.sugarcrush.ads.UnityAdsManager {
+    @android.webkit.JavascriptInterface <methods>;
+}

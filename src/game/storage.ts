@@ -8,6 +8,7 @@ import {
 } from './types';
 
 const STORAGE_KEY = 'sugar_crush_3d_save_v1';
+const BEACH_DEFAULT_MIGRATION_KEY = 'sugar_crush_3d_beach_img_v2';
 
 const DEFAULT_SAVE: GameSaveData = {
   highestUnlocked: 1,
@@ -19,7 +20,7 @@ const DEFAULT_SAVE: GameSaveData = {
     shuffle: 3,
   },
   preferredAngle: 'classic',
-  sceneTheme: 'factory',
+  sceneTheme: 'beach',
   difficultySetting: 'classic',
   muted: false,
   musicEnabled: true,
@@ -28,9 +29,19 @@ const DEFAULT_SAVE: GameSaveData = {
 export function loadSaveData(): GameSaveData {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_SAVE, boosters: { ...DEFAULT_SAVE.boosters } };
+    if (!raw) {
+      window.localStorage.setItem(BEACH_DEFAULT_MIGRATION_KEY, '1');
+      return { ...DEFAULT_SAVE, boosters: { ...DEFAULT_SAVE.boosters } };
+    }
     const parsed = JSON.parse(raw) as Partial<GameSaveData>;
-    return {
+    let resolvedTheme: SceneThemeId = (parsed.sceneTheme as SceneThemeId) ?? 'beach';
+    let migrated = false;
+    if (!window.localStorage.getItem(BEACH_DEFAULT_MIGRATION_KEY)) {
+      resolvedTheme = 'beach';
+      migrated = true;
+      window.localStorage.setItem(BEACH_DEFAULT_MIGRATION_KEY, '1');
+    }
+    const loaded: GameSaveData = {
       highestUnlocked: Math.min(TOTAL_LEVELS, Math.max(1, parsed.highestUnlocked ?? 1)),
       levelStars: parsed.levelStars ?? {},
       levelHighScores: parsed.levelHighScores ?? {},
@@ -40,11 +51,15 @@ export function loadSaveData(): GameSaveData {
         shuffle: parsed.boosters?.shuffle ?? 3,
       },
       preferredAngle: (parsed.preferredAngle as BoardAngleId) ?? 'classic',
-      sceneTheme: (parsed.sceneTheme as SceneThemeId) ?? 'factory',
+      sceneTheme: resolvedTheme,
       difficultySetting: (parsed.difficultySetting as DifficultySetting) ?? 'classic',
       muted: Boolean(parsed.muted),
       musicEnabled: parsed.musicEnabled ?? true,
     };
+    if (migrated) {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(loaded));
+    }
+    return loaded;
   } catch {
     return { ...DEFAULT_SAVE, boosters: { ...DEFAULT_SAVE.boosters } };
   }

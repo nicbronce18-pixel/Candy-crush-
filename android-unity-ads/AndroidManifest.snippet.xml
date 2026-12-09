@@ -1,0 +1,6 @@
+<!-- Add required permissions inside <manifest> in android/app/src/main/AndroidManifest.xml -->
+<uses-permission android:name="android.permission.INTERNET" />
+<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+<uses-permission android:name="com.google.android.gms.permission.AD_ID" />
+
+<!-- Unity LevelPlay App Key: 2a627f68d | Unity Ads Game ID: 800498788 (configured in UnityAdsManager.kt) -->

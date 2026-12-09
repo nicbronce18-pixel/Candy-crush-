@@ -3,6 +3,7 @@ import {
   ArrowRight,
   Crown,
   Map as MapIcon,
+  Play,
   RotateCcw,
   Star,
 } from 'lucide-react';
@@ -15,6 +16,9 @@ interface ResultModalProps {
   score: number;
   stars: number;
   highScore: number;
+  rewardedBusy?: boolean;
+  rewardedNote?: string | null;
+  onWatchRewardedAd?: () => void;
   onNextLevel: () => void;
   onReplay: () => void;
   onBackToMap: () => void;
@@ -26,6 +30,9 @@ export const ResultModal: React.FC<ResultModalProps> = ({
   score,
   stars,
   highScore,
+  rewardedBusy = false,
+  rewardedNote = null,
+  onWatchRewardedAd,
   onNextLevel,
   onReplay,
   onBackToMap,
@@ -91,7 +98,7 @@ export const ResultModal: React.FC<ResultModalProps> = ({
         )}
 
         {/* Score Summary */}
-        <div className="rounded-2xl bg-[#47103f]/85 border-2 border-[#ffa6d5]/60 p-4 mb-6 flex items-center justify-around">
+        <div className="rounded-2xl bg-[#47103f]/85 border-2 border-[#ffa6d5]/60 p-4 mb-5 flex items-center justify-around">
           <div>
             <div className="text-xs font-semibold text-pink-200">Score</div>
             <div className="font-display text-2xl font-bold text-white tabular-nums">
@@ -106,6 +113,26 @@ export const ResultModal: React.FC<ResultModalProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Unity Rewarded Video Ad (+5 Extra Moves) on Out of Moves */}
+        {!isWin && onWatchRewardedAd && (
+          <div className="mb-4">
+            <button
+              type="button"
+              disabled={rewardedBusy}
+              onClick={onWatchRewardedAd}
+              className="w-full flex items-center justify-center gap-2 px-5 py-3 rounded-full bg-gradient-to-b from-[#ffd952] to-[#f59e0b] border-2 border-[#fff3b0] shadow-[0_4px_0_#9a5b00] text-[#451a03] font-display font-bold text-sm transition-transform hover:scale-[1.02] disabled:opacity-60 cursor-pointer"
+            >
+              <Play className="w-4 h-4 fill-[#451a03]" />
+              {rewardedBusy ? 'Loading Unity Ad...' : 'Watch Unity Ad · +5 Moves'}
+            </button>
+            {rewardedNote && (
+              <p className="mt-1.5 text-[11px] font-semibold text-pink-100/90">
+                {rewardedNote}
+              </p>
+            )}
+          </div>
+        )}
 
         {/* Actions */}
         <div className="flex items-center justify-center gap-2.5">

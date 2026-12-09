@@ -1,79 +1,31 @@
-// Google AdMob Interstitial Video Ad Manager
-// - Supports native Android Google Mobile Ads SDK via WebView JS Bridge (window.AndroidAdMob)
-//   or Capacitor AdMob plugin when packaged for Android.
-// - Supports full-screen Google IMA HTML5 Interstitial Video test playback in web development.
-// - Strictly Interstitial Video Ads ONLY (no banner ads, no rewarded ads, never during active gameplay).
+// Unity Ads & Unity LevelPlay Manager (Unity Only)
+// - Unity LevelPlay App Key: 2a627f68d
+// - Unity LevelPlay Interstitial Ad Unit ID: 7k599c9gnjq86ljs
+// - Production Unity Ads Game ID: 800498788
+// - Rewarded Placement: BP_Rewarded_Android
+// - Banner Placement: Banner_Android
+// - Connects to native Android Unity LevelPlay + Unity Ads SDK via window.UnityAdsBridge.
 
-export interface GoogleImaNamespace {
-  AdDisplayContainer: new (
-    containerElement: HTMLElement,
-    videoElement?: HTMLVideoElement
-  ) => {
-    initialize: () => void;
-    destroy?: () => void;
-  };
-  AdsLoader: new (adDisplayContainer: unknown) => {
-    addEventListener: (type: string, listener: (e: unknown) => void, capture?: boolean) => void;
-    requestAds: (adsRequest: unknown) => void;
-    contentComplete: () => void;
-    destroy?: () => void;
-  };
-  AdsRequest: new () => {
-    adTagUrl: string;
-    linearAdSlotWidth: number;
-    linearAdSlotHeight: number;
-    nonLinearAdSlotWidth: number;
-    nonLinearAdSlotHeight: number;
-    setAdWillAutoPlay?: (autoPlay: boolean) => void;
-    setAdWillPlayMuted?: (muted: boolean) => void;
-  };
-  AdsRenderingSettings: new () => {
-    restoreCustomPlaybackStateOnAdBreakComplete: boolean;
-    enablePreloading?: boolean;
-  };
-  AdsManagerLoadedEvent: {
-    Type: {
-      ADS_MANAGER_LOADED: string;
-    };
-  };
-  AdErrorEvent: {
-    Type: {
-      AD_ERROR: string;
-    };
-  };
-  AdEvent: {
-    Type: {
-      LOADED: string;
-      STARTED: string;
-      COMPLETE: string;
-      ALL_ADS_COMPLETED: string;
-      SKIPPED: string;
-    };
-  };
-  ViewMode: {
-    NORMAL: string;
-    FULLSCREEN: string;
-  };
-  settings?: {
-    setDisableCustomPlaybackForIOS10Plus?: (disabled: boolean) => void;
-  };
-}
-
-interface AndroidAdMobBridge {
-  initialize?: (appId: string) => void;
+interface UnityAdsNativeBridge {
+  initializeLevelPlay?: (appKey: string) => void;
+  initialize?: (gameId: string, testMode: boolean) => void;
   preloadInterstitial?: (adUnitId: string) => void;
-  isInterstitialReady?: () => boolean;
-  showInterstitial?: (placement: string) => boolean;
+  isInterstitialReady?: (adUnitId?: string) => boolean;
+  showInterstitial?: (adUnitId: string) => boolean;
+  preloadRewarded?: (placementId: string) => void;
+  isRewardedReady?: (placementId?: string) => boolean;
+  showRewarded?: (placementId: string) => boolean;
+  showBanner?: (placementId: string) => void;
+  hideBanner?: () => void;
 }
 
 declare global {
   interface Window {
-    AndroidAdMob?: AndroidAdMobBridge;
-    __onAndroidInterstitialClosed?: () => void;
-    __onAndroidInterstitialFailed?: () => void;
-    google?: {
-      ima?: GoogleImaNamespace;
-    };
+    UnityAdsBridge?: UnityAdsNativeBridge;
+    __onUnityInterstitialClosed?: () => void;
+    __onUnityInterstitialFailed?: () => void;
+    __onUnityRewardedCompleted?: () => void;
+    __onUnityRewardedFailed?: () => void;
   }
 }
 
@@ -82,57 +34,72 @@ export type InterstitialPlacement =
   | 'after-level-loss'
   | 'between-levels';
 
-export interface AdMobInterstitialConfig {
-  appId: string;
-  productionInterstitialUnitId: string;
-  activeAdUnitId: string;
-  isValidInterstitialConfig: boolean;
+export interface UnityAdsConfig {
+  levelPlayAppKey: string;
+  levelPlayInterstitialAdUnitId: string;
+  gameId: string;
+  interstitialPlacementId: string;
+  rewardedPlacementId: string;
+  bannerPlacementId: string;
+  testMode: boolean;
+  isValid: boolean;
   validationMessage: string;
 }
 
-// Production AdMob App ID & Interstitial Ad Unit ID
-const DEFAULT_ADMOB_APP_ID = 'ca-app-pub-6289088671754250~7500343654';
-const DEFAULT_PROD_INTERSTITIAL_UNIT_ID = 'ca-app-pub-6289088671754250/8588909093';
+// Unity LevelPlay & Unity Ads Production Configuration
+export const DEFAULT_UNITY_LEVELPLAY_APP_KEY = '2a627f68d';
+export const DEFAULT_LEVELPLAY_INTERSTITIAL_AD_UNIT_ID = '7k599c9gnjq86ljs';
+export const DEFAULT_UNITY_ADS_GAME_ID = '800498788';
+export const DEFAULT_UNITY_INTERSTITIAL_PLACEMENT = '7k599c9gnjq86ljs';
+export const DEFAULT_UNITY_REWARDED_PLACEMENT = 'BP_Rewarded_Android';
+export const DEFAULT_UNITY_BANNER_PLACEMENT = 'Banner_Android';
 
-// Google Ad Manager Linear Video Tag for web preview playback
-const GOOGLE_WEB_INTERSTITIAL_VIDEO_TAG =
-  'https://pubads.g.doubleclick.net/gampad/ads?iu=/21775744923/external/single_ad_samples&sz=640x480&cust_params=sample_ct%3Dlinear&ciu_szs=300x250%2C728x90&gdfp_req=1&output=vast&unviewed_position_start=1&env=vp&correlator=';
+export const UNITY_LEVELPLAY_APP_KEY = String(
+  import.meta.env.VITE_UNITY_LEVELPLAY_APP_KEY || DEFAULT_UNITY_LEVELPLAY_APP_KEY
+).trim();
+export const LEVELPLAY_INTERSTITIAL_AD_UNIT_ID = String(
+  import.meta.env.VITE_UNITY_LEVELPLAY_INTERSTITIAL_AD_UNIT_ID ||
+    DEFAULT_LEVELPLAY_INTERSTITIAL_AD_UNIT_ID
+).trim();
+export const UNITY_ADS_GAME_ID = String(
+  import.meta.env.VITE_UNITY_ADS_GAME_ID || DEFAULT_UNITY_ADS_GAME_ID
+).trim();
+export const UNITY_ADS_INTERSTITIAL_PLACEMENT = String(
+  import.meta.env.VITE_UNITY_ADS_INTERSTITIAL_PLACEMENT_ID ||
+    LEVELPLAY_INTERSTITIAL_AD_UNIT_ID ||
+    DEFAULT_UNITY_INTERSTITIAL_PLACEMENT
+).trim();
+export const UNITY_ADS_REWARDED_PLACEMENT = String(
+  import.meta.env.VITE_UNITY_ADS_REWARDED_PLACEMENT_ID || DEFAULT_UNITY_REWARDED_PLACEMENT
+).trim();
+export const UNITY_ADS_BANNER_PLACEMENT = String(
+  import.meta.env.VITE_UNITY_ADS_BANNER_PLACEMENT_ID || DEFAULT_UNITY_BANNER_PLACEMENT
+).trim();
+const UNITY_ADS_TEST_MODE =
+  String(import.meta.env.VITE_UNITY_ADS_TEST_MODE || 'false').trim().toLowerCase() === 'true';
 
-const APP_ID = String(import.meta.env.VITE_ADMOB_APP_ID || DEFAULT_ADMOB_APP_ID).trim();
-const PROD_UNIT_ID = String(
-  import.meta.env.VITE_ADMOB_INTERSTITIAL_AD_UNIT_ID || DEFAULT_PROD_INTERSTITIAL_UNIT_ID
-)
-  .trim()
-  .replace(/^(ca-app-pub-\d{16})~(\d{10})$/, '$1/$2');
-const CUSTOM_WEB_VAST_TAG = String(import.meta.env.VITE_IMA_INTERSTITIAL_TAG_URL || '').trim();
+const UNITY_APP_KEY_PATTERN = /^[a-f0-9]{8,16}$/i;
+const UNITY_GAME_ID_PATTERN = /^\d{5,12}$/;
 
-const APP_ID_PATTERN = /^ca-app-pub-\d{16}~\d{10}$/;
-const AD_UNIT_PATTERN = /^ca-app-pub-\d{16}\/\d{10}$/;
-
-export function verifyInterstitialAdConfig(): AdMobInterstitialConfig {
-  const appIdValid = APP_ID_PATTERN.test(APP_ID);
-  const unitIdValid = AD_UNIT_PATTERN.test(PROD_UNIT_ID);
-  const appPub = appIdValid ? APP_ID.split('~')[0] : '';
-  const unitPub = unitIdValid ? PROD_UNIT_ID.split('/')[0] : '';
-  const publisherMatches = Boolean(appPub && unitPub && appPub === unitPub);
-
-  const isValid = appIdValid && unitIdValid && publisherMatches;
-
-  let validationMessage = 'Verified production AdMob Interstitial Video configuration.';
-  if (!appIdValid) {
-    validationMessage = 'Invalid AdMob App ID format.';
-  } else if (!unitIdValid) {
-    validationMessage = 'Invalid AdMob Interstitial Ad Unit ID format.';
-  } else if (!publisherMatches) {
-    validationMessage = 'Ad Unit publisher ID does not match AdMob App ID.';
-  }
+export function verifyUnityAdsConfig(): UnityAdsConfig {
+  const appKeyValid = UNITY_APP_KEY_PATTERN.test(UNITY_LEVELPLAY_APP_KEY);
+  const gameIdValid = UNITY_GAME_ID_PATTERN.test(UNITY_ADS_GAME_ID);
+  const placementValid =
+    UNITY_ADS_INTERSTITIAL_PLACEMENT.length > 0 && UNITY_ADS_REWARDED_PLACEMENT.length > 0;
+  const isValid = appKeyValid && gameIdValid && placementValid;
 
   return {
-    appId: APP_ID,
-    productionInterstitialUnitId: PROD_UNIT_ID,
-    activeAdUnitId: PROD_UNIT_ID,
-    isValidInterstitialConfig: isValid,
-    validationMessage,
+    levelPlayAppKey: UNITY_LEVELPLAY_APP_KEY,
+    levelPlayInterstitialAdUnitId: LEVELPLAY_INTERSTITIAL_AD_UNIT_ID,
+    gameId: UNITY_ADS_GAME_ID,
+    interstitialPlacementId: UNITY_ADS_INTERSTITIAL_PLACEMENT,
+    rewardedPlacementId: UNITY_ADS_REWARDED_PLACEMENT,
+    bannerPlacementId: UNITY_ADS_BANNER_PLACEMENT,
+    testMode: UNITY_ADS_TEST_MODE,
+    isValid,
+    validationMessage: isValid
+      ? `Verified Unity LevelPlay (${UNITY_LEVELPLAY_APP_KEY} / ${LEVELPLAY_INTERSTITIAL_AD_UNIT_ID}) & Unity Ads (${UNITY_ADS_GAME_ID}).`
+      : 'Invalid Unity LevelPlay App Key, Game ID, or Placement ID.',
   };
 }
 
@@ -143,11 +110,9 @@ let levelsPlayedCount = 0;
 let adShownAtCurrentLevelEnd = false;
 let lastInterstitialShownAt = 0;
 const MIN_BETWEEN_LEVELS_GAP_MS = 25_000;
-let preloadedWebTagUrl: string | null = null;
-let imaSdkPromise: Promise<GoogleImaNamespace | null> | null = null;
 
 /**
- * Hard safety lock: ensures ads NEVER interrupt active gameplay.
+ * Hard safety lock: ensures Unity Ads NEVER interrupt active gameplay.
  */
 export function setGameplayActive(active: boolean): void {
   gameplayActive = active;
@@ -160,131 +125,103 @@ export function isGameplayActive(): boolean {
   return gameplayActive;
 }
 
-/**
- * Builds a fresh cache-busted Google VAST video tag URL for web preview playback.
- */
-function buildFreshWebVastUrl(): string {
-  const base = CUSTOM_WEB_VAST_TAG.startsWith('http')
-    ? CUSTOM_WEB_VAST_TAG
-    : GOOGLE_WEB_INTERSTITIAL_VIDEO_TAG;
-  const correlator = `${Date.now()}${Math.floor(Math.random() * 100000)}`;
-  if (base.endsWith('correlator=')) return `${base}${correlator}`;
-  const sep = base.includes('?') ? '&' : '?';
-  return `${base}${sep}correlator=${correlator}`;
+export function isNativeUnityAdsAvailable(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.UnityAdsBridge);
 }
 
 /**
- * Loads Google IMA HTML5 SDK once (used for full-screen interstitial video playback on web).
+ * Preloads the next Unity Ads Interstitial & Rewarded video ads in advance.
  */
-export function loadGoogleImaSdk(): Promise<GoogleImaNamespace | null> {
-  if (typeof window === 'undefined') return Promise.resolve(null);
-  if (window.google?.ima) return Promise.resolve(window.google.ima);
-  if (imaSdkPromise) return imaSdkPromise;
-
-  imaSdkPromise = new Promise<GoogleImaNamespace | null>((resolve) => {
-    const existing = document.querySelector<HTMLScriptElement>('script[data-admob-web="ima"]');
-    if (existing) {
-      const poll = window.setInterval(() => {
-        if (window.google?.ima) {
-          window.clearInterval(poll);
-          resolve(window.google.ima);
-        }
-      }, 60);
-      window.setTimeout(() => {
-        window.clearInterval(poll);
-        resolve(window.google?.ima ?? null);
-      }, 4500);
-      return;
-    }
-
-    const script = document.createElement('script');
-    script.async = true;
-    script.src = 'https://imasdk.googleapis.com/js/sdkloader/ima3.js';
-    script.dataset.admobWeb = 'ima';
-
-    const timeout = window.setTimeout(() => resolve(window.google?.ima ?? null), 4500);
-    script.onload = () => {
-      window.clearTimeout(timeout);
-      window.google?.ima?.settings?.setDisableCustomPlaybackForIOS10Plus?.(true);
-      resolve(window.google?.ima ?? null);
-    };
-    script.onerror = () => {
-      window.clearTimeout(timeout);
-      resolve(null);
-    };
-    document.head.appendChild(script);
-  });
-
-  return imaSdkPromise;
-}
-
-/**
- * Preloads the next interstitial video ad in advance (native Android SDK + web IMA SDK).
- */
-export function preloadNextInterstitialAd(): void {
+export function preloadNextUnityAds(): void {
   if (typeof window === 'undefined') return;
-  const cfg = verifyInterstitialAdConfig();
-  if (!cfg.isValidInterstitialConfig) return;
+  const cfg = verifyUnityAdsConfig();
+  if (!cfg.isValid) return;
 
-  if (window.AndroidAdMob?.preloadInterstitial) {
+  if (window.UnityAdsBridge?.preloadInterstitial) {
     try {
-      window.AndroidAdMob.preloadInterstitial(cfg.activeAdUnitId);
+      window.UnityAdsBridge.preloadInterstitial(cfg.interstitialPlacementId);
     } catch {
-      // If unavailable, continue gameplay normally
+      // Continue gameplay normally if native bridge is unavailable
     }
-    return;
   }
 
-  // Web environment: preload Google IMA SDK & stage the next VAST tag ahead of time
-  preloadedWebTagUrl = buildFreshWebVastUrl();
-  void loadGoogleImaSdk();
-}
-
-export function consumePreloadedWebVastUrl(): string {
-  const url = preloadedWebTagUrl || buildFreshWebVastUrl();
-  preloadedWebTagUrl = null;
-  return url;
+  if (window.UnityAdsBridge?.preloadRewarded) {
+    try {
+      window.UnityAdsBridge.preloadRewarded(cfg.rewardedPlacementId);
+    } catch {
+      // Continue gameplay normally if native bridge is unavailable
+    }
+  }
 }
 
 /**
- * Initializes Google AdMob Interstitial Video Ads on app launch and preloads the first ad.
+ * Initializes Unity LevelPlay (App Key: 2a627f68d) & Unity Ads (Game ID: 800498788) on app launch
+ * and preloads Interstitial + Rewarded ads.
  */
-export function initInterstitialAds(): void {
+export function initUnityAds(): void {
   if (initialized || typeof window === 'undefined') return;
   initialized = true;
 
-  const cfg = verifyInterstitialAdConfig();
-  if (!cfg.isValidInterstitialConfig) return;
+  const cfg = verifyUnityAdsConfig();
+  if (!cfg.isValid) return;
 
-  if (window.AndroidAdMob?.initialize) {
+  if (window.UnityAdsBridge?.initializeLevelPlay) {
     try {
-      window.AndroidAdMob.initialize(cfg.appId);
+      window.UnityAdsBridge.initializeLevelPlay(cfg.levelPlayAppKey);
     } catch {
       // Continue normally if native bridge throws
     }
   }
 
-  preloadNextInterstitialAd();
+  if (window.UnityAdsBridge?.initialize) {
+    try {
+      window.UnityAdsBridge.initialize(cfg.gameId, cfg.testMode);
+    } catch {
+      // Continue normally if native bridge throws
+    }
+  }
+
+  preloadNextUnityAds();
 }
 
 /**
- * Automatic interstitial video scheduling:
+ * Shows or hides the native Unity Ads Banner (Banner_Android) when running on Android.
+ */
+export function setUnityBannerVisible(visible: boolean): void {
+  if (typeof window === 'undefined' || !window.UnityAdsBridge) return;
+  const cfg = verifyUnityAdsConfig();
+  if (!cfg.isValid) return;
+
+  try {
+    if (visible) {
+      window.UnityAdsBridge.showBanner?.(cfg.bannerPlacementId);
+    } else {
+      window.UnityAdsBridge.hideBanner?.();
+    }
+  } catch {
+    // Ignore if banner bridge unavailable
+  }
+}
+
+/**
+ * Automatic Unity Ads interstitial scheduling:
  * - Never during active gameplay
  * - Automatically after winning every 2nd completed level (2, 4, 6, ...)
  * - Automatically after losing a level
  * - Automatically between levels (when transitioning to the next level and no ad just ran)
  */
-export function shouldShowInterstitialForEvent(placement: InterstitialPlacement): boolean {
+export function shouldShowUnityInterstitialForEvent(
+  placement: InterstitialPlacement
+): boolean {
   if (gameplayActive) return false;
-  const cfg = verifyInterstitialAdConfig();
-  if (!cfg.isValidInterstitialConfig) return false;
+  const cfg = verifyUnityAdsConfig();
+  if (!cfg.isValid) return false;
 
   const now = Date.now();
 
   if (placement === 'after-level-win') {
     completedLevelsCount += 1;
     levelsPlayedCount += 1;
-    // Automatically show after every 2 completed levels
     if (completedLevelsCount % 2 === 0) {
       adShownAtCurrentLevelEnd = true;
       lastInterstitialShownAt = now;
@@ -301,7 +238,6 @@ export function shouldShowInterstitialForEvent(placement: InterstitialPlacement)
   }
 
   if (placement === 'between-levels') {
-    // Prevent back-to-back duplicate if an ad just played on win/loss
     if (adShownAtCurrentLevelEnd) {
       adShownAtCurrentLevelEnd = false;
       return false;
@@ -317,23 +253,25 @@ export function shouldShowInterstitialForEvent(placement: InterstitialPlacement)
 }
 
 /**
- * Attempts to display a preloaded native Android AdMob Interstitial Video Ad.
- * Resolves to 'shown' if native Android handled it, or 'use-web' if running in browser.
- * If native Android reports the ad is unavailable, resolves to 'unavailable' so gameplay continues immediately.
+ * Displays a preloaded native Unity Ads Interstitial Video Ad (Game ID: 800498788, Interstitial_Android).
  */
-export function tryShowNativeAndroidInterstitial(
-  placement: InterstitialPlacement
-): Promise<'shown' | 'unavailable' | 'use-web'> {
-  if (typeof window === 'undefined' || !window.AndroidAdMob?.showInterstitial) {
-    return Promise.resolve('use-web');
-  }
-  if (gameplayActive) {
+export function showUnityInterstitial(): Promise<'shown' | 'unavailable'> {
+  if (typeof window === 'undefined' || gameplayActive) {
     return Promise.resolve('unavailable');
   }
 
-  const bridge = window.AndroidAdMob;
-  if (bridge.isInterstitialReady && !bridge.isInterstitialReady()) {
-    preloadNextInterstitialAd();
+  const bridge = window.UnityAdsBridge;
+  if (!bridge?.showInterstitial) {
+    return Promise.resolve('unavailable');
+  }
+
+  const cfg = verifyUnityAdsConfig();
+  if (!cfg.isValid) {
+    return Promise.resolve('unavailable');
+  }
+
+  if (bridge.isInterstitialReady && !bridge.isInterstitialReady(cfg.interstitialPlacementId)) {
+    preloadNextUnityAds();
     return Promise.resolve('unavailable');
   }
 
@@ -343,18 +281,69 @@ export function tryShowNativeAndroidInterstitial(
       if (settled) return;
       settled = true;
       window.clearTimeout(safetyTimer);
-      window.__onAndroidInterstitialClosed = undefined;
-      window.__onAndroidInterstitialFailed = undefined;
-      preloadNextInterstitialAd();
+      window.__onUnityInterstitialClosed = undefined;
+      window.__onUnityInterstitialFailed = undefined;
+      preloadNextUnityAds();
       resolve(result);
     };
 
     const safetyTimer = window.setTimeout(() => finish('unavailable'), 60_000);
-    window.__onAndroidInterstitialClosed = () => finish('shown');
-    window.__onAndroidInterstitialFailed = () => finish('unavailable');
+    window.__onUnityInterstitialClosed = () => finish('shown');
+    window.__onUnityInterstitialFailed = () => finish('unavailable');
 
     try {
-      const started = bridge.showInterstitial!(placement);
+      const started = bridge.showInterstitial!(cfg.interstitialPlacementId);
+      if (!started) {
+        finish('unavailable');
+      }
+    } catch {
+      finish('unavailable');
+    }
+  });
+}
+
+/**
+ * Displays a preloaded native Unity Ads Rewarded Video Ad (Game ID: 800498788, Rewarded_Android).
+ * Grants the reward ONLY when Unity Ads confirms COMPLETED.
+ */
+export function showUnityRewardedAd(): Promise<'rewarded' | 'unavailable'> {
+  if (typeof window === 'undefined' || gameplayActive) {
+    return Promise.resolve('unavailable');
+  }
+
+  const bridge = window.UnityAdsBridge;
+  if (!bridge?.showRewarded) {
+    return Promise.resolve('unavailable');
+  }
+
+  const cfg = verifyUnityAdsConfig();
+  if (!cfg.isValid) {
+    return Promise.resolve('unavailable');
+  }
+
+  if (bridge.isRewardedReady && !bridge.isRewardedReady(cfg.rewardedPlacementId)) {
+    preloadNextUnityAds();
+    return Promise.resolve('unavailable');
+  }
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (result: 'rewarded' | 'unavailable') => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(safetyTimer);
+      window.__onUnityRewardedCompleted = undefined;
+      window.__onUnityRewardedFailed = undefined;
+      preloadNextUnityAds();
+      resolve(result);
+    };
+
+    const safetyTimer = window.setTimeout(() => finish('unavailable'), 75_000);
+    window.__onUnityRewardedCompleted = () => finish('rewarded');
+    window.__onUnityRewardedFailed = () => finish('unavailable');
+
+    try {
+      const started = bridge.showRewarded!(cfg.rewardedPlacementId);
       if (!started) {
         finish('unavailable');
       }

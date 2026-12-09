@@ -8,8 +8,6 @@ import {
   Home,
   Lightbulb,
   Map as MapIcon,
-  Maximize2,
-  Minimize2,
   Music,
   RotateCcw,
   Settings,
@@ -29,14 +27,16 @@ import {
   getObjectiveShortTag,
   ObjectiveIcon,
 } from './components/ObjectiveIcon';
-import { InterstitialVideoAdOverlay } from './components/InterstitialVideoAdOverlay';
 import { ResultModal } from './components/ResultModal';
 import {
-  initInterstitialAds,
+  initUnityAds,
   InterstitialPlacement,
+  isNativeUnityAdsAvailable,
   setGameplayActive,
-  shouldShowInterstitialForEvent,
-  tryShowNativeAndroidInterstitial,
+  setUnityBannerVisible,
+  shouldShowUnityInterstitialForEvent,
+  showUnityInterstitial,
+  showUnityRewardedAd,
 } from './game/ads';
 import { getLevelConfig, TOTAL_LEVELS } from './game/levels';
 import { soundEngine } from './game/sound';
@@ -63,7 +63,6 @@ export default function App() {
   );
   const [activeBooster, setActiveBooster] = useState<BoosterType | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [fullScreenMode, setFullScreenMode] = useState(false);
   const [appLoading, setAppLoading] = useState(true);
   const [levelLoading, setLevelLoading] = useState<{
     levelNumber: number;
@@ -75,9 +74,8 @@ export default function App() {
     score: number;
     stars: number;
   } | null>(null);
-  const [interstitialSession, setInterstitialSession] = useState<{
-    onDone: () => void;
-  } | null>(null);
+  const [isShowingUnityAd, setIsShowingUnityAd] = useState(false);
+  const [rewardedAdNote, setRewardedAdNote] = useState<string | null>(null);
   const [callouts, setCallouts] = useState<CalloutMessage[]>([]);
 
   const boardRef = useRef<CandyBoard3DHandle | null>(null);
@@ -108,20 +106,22 @@ export default function App() {
   }));
 
   useEffect(() => {
-    soundEngine.setMuted(saveData.muted || Boolean(interstitialSession));
+    soundEngine.setMuted(saveData.muted || isShowingUnityAd);
     soundEngine.setMusicEnabled(saveData.musicEnabled);
-  }, [saveData.muted, saveData.musicEnabled, interstitialSession]);
+  }, [saveData.muted, saveData.musicEnabled, isShowingUnityAd]);
 
-  // Hard guard: ads can NEVER appear during active gameplay
+  // Hard guard: Unity Ads interstitials can NEVER appear during active gameplay;
+  // Unity Banner hides automatically during gameplay so the 3D board stays unobstructed
   useEffect(() => {
     const active =
       screen === 'play' &&
       hud.status === 'playing' &&
       !resultModal &&
-      !interstitialSession &&
+      !isShowingUnityAd &&
       !levelLoading;
     setGameplayActive(active);
-  }, [screen, hud.status, resultModal, interstitialSession, levelLoading]);
+    setUnityBannerVisible(screen !== 'play' && !isShowingUnityAd && !appLoading);
+  }, [screen, hud.status, resultModal, isShowingUnityAd, levelLoading, appLoading]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -130,34 +130,57 @@ export default function App() {
         setSettingsOpen(false);
       }
     };
-    const onFsChange = () => {
-      if (!document.fullscreenElement) {
-        setFullScreenMode(false);
-      }
-    };
     window.addEventListener('keydown', onKeyDown);
-    document.addEventListener('fullscreenchange', onFsChange);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
-      document.removeEventListener('fullscreenchange', onFsChange);
     };
   }, []);
 
-  const handleToggleFullScreen = useCallback(() => {
-    soundEngine.playSelect();
-    setFullScreenMode((prev) => {
-      const next = !prev;
+  // Automatic full-screen mode: enters browser fullscreen seamlessly on load / first user interaction
+  useEffect(() => {
+    let attemptedOnGesture = false;
+
+    const enterAutoFullScreen = () => {
       try {
-        if (next && !document.fullscreenElement) {
-          document.documentElement.requestFullscreen?.().catch(() => {});
-        } else if (!next && document.fullscreenElement) {
-          document.exitFullscreen?.().catch(() => {});
+        const doc = document as Document & {
+          webkitFullscreenElement?: Element | null;
+        };
+        if (doc.fullscreenElement || doc.webkitFullscreenElement) return;
+        const root = document.documentElement as HTMLElement & {
+          webkitRequestFullscreen?: () => Promise<void> | void;
+        };
+        if (typeof root.requestFullscreen === 'function') {
+          root.requestFullscreen().catch(() => {});
+        } else if (typeof root.webkitRequestFullscreen === 'function') {
+          root.webkitRequestFullscreen();
         }
       } catch {
-        // Iframe sandbox fallback still zooms full board immersively
+        // Fallback: app already renders edge-to-edge full viewport
       }
-      return next;
-    });
+    };
+
+    const onFirstGesture = () => {
+      if (attemptedOnGesture) return;
+      attemptedOnGesture = true;
+      enterAutoFullScreen();
+      window.removeEventListener('pointerdown', onFirstGesture, true);
+      window.removeEventListener('touchstart', onFirstGesture, true);
+      window.removeEventListener('click', onFirstGesture, true);
+      window.removeEventListener('keydown', onFirstGesture, true);
+    };
+
+    enterAutoFullScreen();
+    window.addEventListener('pointerdown', onFirstGesture, true);
+    window.addEventListener('touchstart', onFirstGesture, true);
+    window.addEventListener('click', onFirstGesture, true);
+    window.addEventListener('keydown', onFirstGesture, true);
+
+    return () => {
+      window.removeEventListener('pointerdown', onFirstGesture, true);
+      window.removeEventListener('touchstart', onFirstGesture, true);
+      window.removeEventListener('click', onFirstGesture, true);
+      window.removeEventListener('keydown', onFirstGesture, true);
+    };
   }, []);
 
   const handleChangeTheme = useCallback((theme: SceneThemeId) => {
@@ -170,9 +193,9 @@ export default function App() {
     });
   }, []);
 
-  // Initialize Google AdMob Interstitial Video Ads & preload first ad in advance
+  // Initialize Unity Ads (Game ID: 800498788) & preload first interstitial in advance
   useEffect(() => {
-    initInterstitialAds();
+    initUnityAds();
   }, []);
 
   const handleToggleMute = useCallback(() => {
@@ -201,32 +224,50 @@ export default function App() {
       // Explicitly mark gameplay inactive for end-of-level / between-level transition
       setGameplayActive(false);
 
-      if (!shouldShowInterstitialForEvent(placement)) {
+      if (!shouldShowUnityInterstitialForEvent(placement)) {
         onContinue();
         return;
       }
 
       const wasMuted = saveData.muted;
+      setIsShowingUnityAd(true);
       soundEngine.setMuted(true);
 
-      void tryShowNativeAndroidInterstitial(placement).then((result) => {
-        if (result === 'use-web') {
-          // Web development preview: play full-screen Google IMA test video ad
-          setInterstitialSession({
-            onDone: () => {
-              soundEngine.setMuted(wasMuted);
-              onContinue();
-            },
-          });
-        } else {
-          // Native Android AdMob showed the ad (or ad was unavailable -> continue normally)
-          soundEngine.setMuted(wasMuted);
-          onContinue();
-        }
+      void showUnityInterstitial().then(() => {
+        setIsShowingUnityAd(false);
+        soundEngine.setMuted(wasMuted);
+        onContinue();
       });
     },
     [saveData.muted]
   );
+
+  const handleWatchUnityRewardedAd = useCallback(() => {
+    if (isShowingUnityAd) return;
+    setRewardedAdNote(null);
+
+    if (!isNativeUnityAdsAvailable()) {
+      setRewardedAdNote('Unity Ads (ID: 800498788) plays inside the Android app.');
+      return;
+    }
+
+    const wasMuted = saveData.muted;
+    setGameplayActive(false);
+    setIsShowingUnityAd(true);
+    soundEngine.setMuted(true);
+
+    void showUnityRewardedAd().then((res) => {
+      setIsShowingUnityAd(false);
+      soundEngine.setMuted(wasMuted);
+      if (res === 'rewarded') {
+        setResultModal(null);
+        setRewardedAdNote(null);
+        boardRef.current?.addExtraMoves(5);
+      } else {
+        setRewardedAdNote('Unity Ad not ready yet. Please try again.');
+      }
+    });
+  }, [isShowingUnityAd, saveData.muted]);
 
   const handleCallout = useCallback(
     (text: string, subtext: string | undefined, color: string) => {
@@ -360,22 +401,12 @@ export default function App() {
   // 2. ENDLESS LEVEL SAGA MAP PAGE (Winding Saga Road matching Image 1)
   if (screen === 'map') {
     return (
-      <>
-        <LevelMapPage
-          saveData={saveData}
-          difficultySetting={difficultySetting}
-          onPlayLevel={startPlayingLevel}
-          onBackHome={() => setScreen('home')}
-        />
-        <InterstitialVideoAdOverlay
-          open={Boolean(interstitialSession)}
-          onFinish={() => {
-            const done = interstitialSession?.onDone;
-            setInterstitialSession(null);
-            done?.();
-          }}
-        />
-      </>
+      <LevelMapPage
+        saveData={saveData}
+        difficultySetting={difficultySetting}
+        onPlayLevel={startPlayingLevel}
+        onBackHome={() => setScreen('home')}
+      />
     );
   }
 
@@ -394,18 +425,32 @@ export default function App() {
   return (
     <div
       className={`relative w-screen h-screen overflow-hidden select-none ${
-        sceneTheme === 'meadow' ? 'bg-[#9be6c8]' : 'bg-[#1b0b18]'
+        sceneTheme === 'beach'
+          ? 'bg-[#38bdf8]'
+          : sceneTheme === 'meadow'
+            ? 'bg-[#9be6c8]'
+            : 'bg-[#1b0b18]'
       }`}
     >
+      {/* Full-Bleed User Tropical Beach Background Image behind the 3D Candy Crush Board */}
+      {sceneTheme === 'beach' && (
+        <img
+          src="/assets/aistudio/dddddd_b46a24ff.jpeg"
+          alt="Tropical Beach Background"
+          referrerPolicy="no-referrer"
+          className="pointer-events-none absolute inset-0 z-0 w-full h-full object-cover object-center select-none"
+        />
+      )}
+
       {/* 100% Full-Viewport Interactive 3D WebGL Board */}
-      <div className="absolute inset-0 z-0">
+      <div className="absolute inset-0 z-[1]">
         <CandyBoard3D
           ref={boardRef}
           levelConfig={levelConfig}
           boardAngle={boardAngle}
           sceneTheme={sceneTheme}
           glassStyle="prism-glass"
-          fullScreenZoom={fullScreenMode}
+          fullScreenZoom={true}
           activeBooster={activeBooster}
           boosters={saveData.boosters}
           onHudUpdate={setHud}
@@ -417,14 +462,10 @@ export default function App() {
         />
       </div>
 
-      {/* TOP GLOSSY PINK SCALLOPED HEADER BAR (Compacts gracefully in Full Screen Mode) */}
+      {/* TOP GLOSSY PINK SCALLOPED HEADER BAR (Automatic Full-Screen Compact Layout) */}
       <header className="fixed top-0 left-0 right-0 z-20 pointer-events-none flex justify-center">
         <div
-          className={`pointer-events-auto relative w-full transition-all duration-200 ${
-            fullScreenMode
-              ? 'max-w-[760px] rounded-b-[22px] px-3 sm:px-5 pt-1 pb-1.5 opacity-92'
-              : 'max-w-[920px] rounded-b-[28px] px-3 sm:px-6 pt-1.5 pb-2.5'
-          } border-b-[4px] border-x-[3px] border-[#ff72b8] shadow-[0_8px_22px_rgba(70,10,45,0.38)] grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-5`}
+          className="pointer-events-auto relative w-full transition-all duration-200 max-w-[760px] rounded-b-[22px] px-3 sm:px-5 pt-1 pb-1.5 opacity-92 border-b-[4px] border-x-[3px] border-[#ff72b8] shadow-[0_8px_22px_rgba(70,10,45,0.38)] grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-5"
           style={{
             background:
               'linear-gradient(180deg, #ffe2f2 0%, #ffb5dc 45%, #ff8bc9 100%)',
@@ -660,27 +701,8 @@ export default function App() {
           </button>
         </div>
 
-        {/* Bottom-Right Glossy Full-Screen + Map Buttons */}
+        {/* Bottom-Right Glossy Map Button */}
         <div className="pointer-events-auto flex items-center gap-1 sm:gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={handleToggleFullScreen}
-            title={fullScreenMode ? 'Exit Full Screen' : 'Full Screen Board'}
-            aria-label={fullScreenMode ? 'Exit Full Screen' : 'Full Screen Board'}
-            className="w-10 h-10 sm:w-14 sm:h-14 rounded-full border-[3px] border-[#bce8ff] shadow-[0_6px_14px_rgba(0,0,0,0.4),inset_0_3px_6px_rgba(255,255,255,0.6)] flex items-center justify-center transition-transform hover:scale-105 cursor-pointer"
-            style={{
-              background: fullScreenMode
-                ? 'linear-gradient(180deg, #ff6db8 0%, #c81d77 100%)'
-                : 'linear-gradient(180deg, #38bdf8 0%, #1d6fe0 100%)',
-            }}
-          >
-            {fullScreenMode ? (
-              <Minimize2 className="w-4.5 h-4.5 sm:w-6 sm:h-6 text-white drop-shadow" />
-            ) : (
-              <Maximize2 className="w-4.5 h-4.5 sm:w-6 sm:h-6 text-white drop-shadow" />
-            )}
-          </button>
-
           <button
             type="button"
             onClick={() => {
@@ -748,11 +770,24 @@ export default function App() {
             <button
               type="button"
               onClick={() =>
-                handleChangeTheme(sceneTheme === 'meadow' ? 'factory' : 'meadow')
+                handleChangeTheme(
+                  sceneTheme === 'beach'
+                    ? 'meadow'
+                    : sceneTheme === 'meadow'
+                      ? 'factory'
+                      : 'beach'
+                )
               }
               className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold text-white cursor-pointer"
             >
-              <span>Theme: {sceneTheme === 'meadow' ? 'Sunny Meadow' : 'Candy Factory'}</span>
+              <span>
+                Theme:{' '}
+                {sceneTheme === 'beach'
+                  ? '3D Beach'
+                  : sceneTheme === 'meadow'
+                    ? 'Sunny Meadow'
+                    : 'Candy Factory'}
+              </span>
               <Sun className="w-4 h-4 text-amber-300" />
             </button>
 
@@ -799,21 +834,21 @@ export default function App() {
         score={resultModal?.score ?? hud.score}
         stars={resultModal?.stars ?? 0}
         highScore={saveData.levelHighScores[levelNumber] ?? 0}
-        onNextLevel={handleNextLevel}
-        onReplay={handleReplay}
+        rewardedBusy={isShowingUnityAd}
+        rewardedNote={rewardedAdNote}
+        onWatchRewardedAd={handleWatchUnityRewardedAd}
+        onNextLevel={() => {
+          setRewardedAdNote(null);
+          handleNextLevel();
+        }}
+        onReplay={() => {
+          setRewardedAdNote(null);
+          handleReplay();
+        }}
         onBackToMap={() => {
+          setRewardedAdNote(null);
           setResultModal(null);
           setScreen('map');
-        }}
-      />
-
-      {/* Full-Screen Interstitial Video Ad Overlay (Google IMA web test player; Android uses native Google Mobile Ads SDK) */}
-      <InterstitialVideoAdOverlay
-        open={Boolean(interstitialSession)}
-        onFinish={() => {
-          const done = interstitialSession?.onDone;
-          setInterstitialSession(null);
-          done?.();
         }}
       />
 

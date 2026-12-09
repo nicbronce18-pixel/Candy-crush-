@@ -4,7 +4,7 @@ export type SpecialType = 'none' | 'striped-h' | 'striped-v' | 'wrapped' | 'colo
 
 export type AppScreen = 'home' | 'map' | 'play';
 
-export type SceneThemeId = 'meadow' | 'factory';
+export type SceneThemeId = 'beach' | 'meadow' | 'factory';
 
 export type DifficultyTier = 'normal' | 'hard' | 'super-hard';
 
@@ -178,12 +178,12 @@ export const CANDY_COLORS: CandyColor[] = [
 ];
 
 export const CANDY_HEX: Record<CandyColor, string> = {
-  red: '#e80029',
-  orange: '#ff1282',
-  yellow: '#ffc400',
-  green: '#1ee008',
-  blue: '#0090ff',
-  purple: '#8e14ff',
+  red: '#e6001c',
+  orange: '#ff7300',
+  yellow: '#ffca00',
+  green: '#16c900',
+  blue: '#0078ff',
+  purple: '#9b1aff',
 };
 
 export interface BoardAnglePreset {

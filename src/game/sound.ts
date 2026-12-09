@@ -8,7 +8,6 @@ class SoundEngine {
   private sfxBus: GainNode | null = null;
   private reverbSend: GainNode | null = null;
   private bgmBus: GainNode | null = null;
-  private pinkNoiseBuf: AudioBuffer | null = null;
 
   private muted = false;
   private musicEnabled = true;
@@ -117,39 +116,78 @@ class SoundEngine {
     comp.release.value = 0.22;
     comp.connect(master);
 
-    // Velvet Warmth EQ: gentle body at 240Hz + silky lowpass rolloff at 6.8kHz (zero piercing harshness)
+    // Premium AAA Studio SFX Mastering Chain: warm plush body + silky glass clarity + smooth 6.4kHz ceiling
     const warmBody = ctx.createBiquadFilter();
     warmBody.type = 'peaking';
-    warmBody.frequency.value = 260;
-    warmBody.Q.value = 0.8;
-    warmBody.gain.value = 2.0;
+    warmBody.frequency.value = 220;
+    warmBody.Q.value = 0.78;
+    warmBody.gain.value = 1.9;
+
+    const glassAir = ctx.createBiquadFilter();
+    glassAir.type = 'peaking';
+    glassAir.frequency.value = 2600;
+    glassAir.Q.value = 0.75;
+    glassAir.gain.value = 0.95;
 
     const silkCeiling = ctx.createBiquadFilter();
     silkCeiling.type = 'lowpass';
-    silkCeiling.frequency.value = 6800;
+    silkCeiling.frequency.value = 6400;
     silkCeiling.Q.value = 0.5;
 
-    warmBody.connect(silkCeiling);
+    warmBody.connect(glassAir);
+    glassAir.connect(silkCeiling);
     silkCeiling.connect(comp);
 
-    // Dry SFX Bus
+    // Dry SFX Bus (rich, polished studio balance alongside BGM)
     const sfxBus = ctx.createGain();
-    sfxBus.gain.value = 1.0;
+    sfxBus.gain.value = 1.02;
     sfxBus.connect(warmBody);
 
-    // Silky Stereo Studio Hall Reverb (velvet smooth tail, warm high damping)
+    // Pure Noise-Free Crystal Stereo Studio Echo (ZERO random noise/hiss/'frrr' artifacts!)
     const reverbSend = ctx.createGain();
-    reverbSend.gain.value = 0.3;
-    const convolver = ctx.createConvolver();
-    convolver.buffer = this.createVelvetHallImpulse(ctx, 1.1, 3.1);
-    const reverbWarmth = ctx.createBiquadFilter();
-    reverbWarmth.type = 'lowpass';
-    reverbWarmth.frequency.value = 3600;
-    reverbSend.connect(convolver);
-    convolver.connect(reverbWarmth);
-    reverbWarmth.connect(comp);
+    reverbSend.gain.value = 0.28;
 
-    // Plush Low-Passed BGM Bus (sits warmly behind SFX like velvet silk)
+    const echoFilter = ctx.createBiquadFilter();
+    echoFilter.type = 'lowpass';
+    echoFilter.frequency.value = 2800;
+
+    const delayL = ctx.createDelay(0.5);
+    delayL.delayTime.value = 0.11;
+    const delayR = ctx.createDelay(0.5);
+    delayR.delayTime.value = 0.185;
+
+    const fbL = ctx.createGain();
+    fbL.gain.value = 0.24;
+    const fbR = ctx.createGain();
+    fbR.gain.value = 0.22;
+
+    const wetOut = ctx.createGain();
+    wetOut.gain.value = 0.55;
+
+    reverbSend.connect(echoFilter);
+    echoFilter.connect(delayL);
+    echoFilter.connect(delayR);
+    delayL.connect(fbL);
+    fbL.connect(delayR);
+    delayR.connect(fbR);
+    fbR.connect(delayL);
+
+    if (typeof ctx.createStereoPanner === 'function') {
+      const panL = ctx.createStereoPanner();
+      panL.pan.value = -0.35;
+      const panR = ctx.createStereoPanner();
+      panR.pan.value = 0.35;
+      delayL.connect(panL);
+      panL.connect(wetOut);
+      delayR.connect(panR);
+      panR.connect(wetOut);
+    } else {
+      delayL.connect(wetOut);
+      delayR.connect(wetOut);
+    }
+    wetOut.connect(comp);
+
+    // Plush Low-Passed BGM Bus (unchanged — warm velvety music-box BGM!)
     const bgmFilter = ctx.createBiquadFilter();
     bgmFilter.type = 'lowpass';
     bgmFilter.frequency.value = 2500;
@@ -160,55 +198,10 @@ class SoundEngine {
     bgmBus.gain.value = this.musicEnabled && !this.muted ? 0.12 : 0.0001;
     bgmBus.connect(bgmFilter);
 
-    // Pre-generate ultra-smooth warm pink noise buffer once
-    this.pinkNoiseBuf = this.createSmoothPinkNoise(ctx, 0.8);
-
     this.masterGain = master;
     this.sfxBus = sfxBus;
     this.reverbSend = reverbSend;
     this.bgmBus = bgmBus;
-  }
-
-  private createVelvetHallImpulse(ctx: AudioContext, durationSec: number, decay: number): AudioBuffer {
-    const rate = ctx.sampleRate;
-    const length = Math.floor(rate * durationSec);
-    const buf = ctx.createBuffer(2, length, rate);
-    for (let ch = 0; ch < 2; ch++) {
-      const data = buf.getChannelData(ch);
-      let lp1 = 0;
-      let lp2 = 0;
-      const fadeInSamples = Math.floor(rate * 0.015);
-      for (let i = 0; i < length; i++) {
-        const t = i / length;
-        const attack = i < fadeInSamples ? i / fadeInSamples : 1;
-        const env = attack * Math.pow(1 - t, decay);
-        const white = Math.random() * 2 - 1;
-        // Double-pole smoothing for silky, non-grainy acoustic bloom
-        lp1 = lp1 * 0.68 + white * 0.32;
-        lp2 = lp2 * 0.65 + lp1 * 0.35;
-        data[i] = lp2 * env;
-      }
-    }
-    return buf;
-  }
-
-  private createSmoothPinkNoise(ctx: AudioContext, durationSec: number): AudioBuffer {
-    const length = Math.floor(ctx.sampleRate * durationSec);
-    const buf = ctx.createBuffer(1, length, ctx.sampleRate);
-    const data = buf.getChannelData(0);
-    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
-    for (let i = 0; i < length; i++) {
-      const white = Math.random() * 2 - 1;
-      b0 = 0.99886 * b0 + white * 0.0555179;
-      b1 = 0.99332 * b1 + white * 0.0750759;
-      b2 = 0.96900 * b2 + white * 0.1538520;
-      b3 = 0.86650 * b3 + white * 0.3104856;
-      b4 = 0.55000 * b4 + white * 0.5329522;
-      b5 = -0.7616 * b5 - white * 0.0168980;
-      data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.11;
-      b6 = white * 0.115926;
-    }
-    return buf;
   }
 
   private ensureContext(): AudioContext | null {
@@ -338,387 +331,452 @@ class SoundEngine {
     }
   }
 
-  // Silky sculpted pink-air sweep (zero gritty static)
-  private playSilkAir(
+  // Studio Acoustic Voice: physical-modeled glassy marimba / liquid-candy pop with fast-decaying mallet sheen
+  private playStudioVoice(
     ctx: AudioContext,
+    freq: number,
     startTime: number,
     duration: number,
     volume: number,
-    filterType: BiquadFilterType,
-    freqStart: number,
-    freqEnd: number,
-    q = 0.9
+    options?: {
+      pitchStartMult?: number;
+      pitchGlideSec?: number;
+      pan?: number;
+      reverbWet?: number;
+      octaveGain?: number;
+      malletSheen?: number;
+      chorus?: boolean;
+      attack?: number;
+    }
   ): void {
-    if (!this.sfxBus || !this.pinkNoiseBuf) return;
-    const src = ctx.createBufferSource();
-    src.buffer = this.pinkNoiseBuf;
+    if (!this.sfxBus || !this.reverbSend) return;
+    const safeFreq = Math.min(freq, 2200);
+    const attack = options?.attack ?? 0.008;
 
-    const filter = ctx.createBiquadFilter();
-    filter.type = filterType;
-    filter.Q.setValueAtTime(q, startTime);
-    filter.frequency.setValueAtTime(freqStart, startTime);
-    if (freqEnd !== freqStart) {
-      filter.frequency.exponentialRampToValueAtTime(Math.max(80, freqEnd), startTime + duration);
+    let outNode: AudioNode = this.sfxBus;
+    if (options?.pan && typeof ctx.createStereoPanner === 'function') {
+      const panner = ctx.createStereoPanner();
+      panner.pan.setValueAtTime(Math.max(-0.46, Math.min(0.46, options.pan)), startTime);
+      panner.connect(this.sfxBus);
+      outNode = panner;
     }
 
-    const gain = ctx.createGain();
-    const fadeIn = Math.min(0.022, duration * 0.28);
-    gain.gain.setValueAtTime(0.0001, startTime);
-    gain.gain.linearRampToValueAtTime(volume, startTime + fadeIn);
-    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+    // Smooth RC-curved studio envelope (tactile, plush, zero clicks)
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, startTime);
+    env.gain.setTargetAtTime(volume, startTime, attack * 0.42);
+    const releaseStart = startTime + attack;
+    const decayTau = Math.max(0.038, (duration - attack) * 0.33);
+    env.gain.setTargetAtTime(0.0001, releaseStart, decayTau);
+    env.connect(outNode);
 
-    src.connect(filter);
-    filter.connect(gain);
-    gain.connect(this.sfxBus);
-    if (this.reverbSend) {
+    const wetAmount = options?.reverbWet ?? 0.38;
+    if (wetAmount > 0) {
       const wet = ctx.createGain();
-      wet.gain.value = 0.22;
-      gain.connect(wet);
+      wet.gain.value = wetAmount;
+      env.connect(wet);
       wet.connect(this.reverbSend);
     }
-    src.start(startTime, Math.random() * 0.18, duration + 0.04);
+
+    const stopAt = startTime + duration + decayTau * 4.5 + 0.05;
+
+    const spawnTone = (f: number, detuneCents: number, scale: number) => {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      const pMult = options?.pitchStartMult ?? 1.0;
+      osc.frequency.setValueAtTime(Math.min(3000, f * pMult), startTime);
+      if (detuneCents !== 0) osc.detune.setValueAtTime(detuneCents, startTime);
+      if (pMult !== 1.0) {
+        osc.frequency.setTargetAtTime(f, startTime, (options?.pitchGlideSec ?? 0.036) * 0.44);
+      }
+      if (scale < 1) {
+        const g = ctx.createGain();
+        g.gain.value = scale;
+        osc.connect(g);
+        g.connect(env);
+      } else {
+        osc.connect(env);
+      }
+      osc.start(startTime);
+      osc.stop(stopAt);
+    };
+
+    if (options?.chorus) {
+      spawnTone(safeFreq, -3.2, 0.56);
+      spawnTone(safeFreq, 3.2, 0.56);
+    } else {
+      spawnTone(safeFreq, 0, 1);
+    }
+
+    // Layer 2: Pure 2x musical octave warmth (blooms & fades gently like a real celesta/harp)
+    const octGain = options?.octaveGain ?? 0;
+    if (octGain > 0) {
+      const h2 = ctx.createOscillator();
+      const h2Env = ctx.createGain();
+      h2.type = 'sine';
+      h2.frequency.setValueAtTime(Math.min(4200, safeFreq * 2.0), startTime);
+      const h2Tau = Math.max(0.028, decayTau * 0.52);
+      h2Env.gain.setValueAtTime(0.0001, startTime);
+      h2Env.gain.setTargetAtTime(volume * octGain, startTime, attack * 0.45);
+      h2Env.gain.setTargetAtTime(0.0001, releaseStart, h2Tau);
+      h2.connect(h2Env);
+      h2Env.connect(outNode);
+      h2.start(startTime);
+      h2.stop(startTime + duration + h2Tau * 4 + 0.04);
+    }
+
+    // Layer 3: Real acoustic glass-marimba mallet kiss (4x harmonic decaying fast in ~32ms — pure AAA polish!)
+    const mallet = options?.malletSheen ?? 0;
+    if (mallet > 0) {
+      const h4 = ctx.createOscillator();
+      const h4Env = ctx.createGain();
+      h4.type = 'sine';
+      h4.frequency.setValueAtTime(Math.min(5400, safeFreq * 3.98), startTime);
+      h4Env.gain.setValueAtTime(0.0001, startTime);
+      h4Env.gain.setTargetAtTime(volume * mallet, startTime, 0.0025);
+      h4Env.gain.setTargetAtTime(0.0001, startTime + 0.007, 0.016);
+      h4.connect(h4Env);
+      h4Env.connect(outNode);
+      h4.start(startTime);
+      h4.stop(startTime + 0.095);
+    }
   }
 
-  // --- 1. Velvety Pearl-Drop Select / UI Tap ---
+  // --- 1. Studio Glossy Glass-Pearl Tap (Select / UI) ---
   public playSelect(): void {
     this.unlocked = true;
-    if (!this.canTrigger('select', 48)) return;
+    if (!this.canTrigger('select', 52)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
 
-    this.playVelvetTone(ctx, 540, now, 0.13, 0.12, {
-      type: 'sine',
-      attack: 0.012,
-      pitchEnd: 740,
-      pitchTime: 0.065,
-      overtoneRatio: 2.0,
-      overtoneGain: 0.14,
-      reverbWet: 0.36,
-    });
-    this.playVelvetTone(ctx, 1320, now + 0.014, 0.11, 0.032, {
-      type: 'sine',
-      attack: 0.014,
-      overtoneGain: 0,
-      reverbWet: 0.58,
+    this.playStudioVoice(ctx, 660, now, 0.13, 0.12, {
+      pitchStartMult: 0.78,
+      pitchGlideSec: 0.038,
+      attack: 0.009,
+      octaveGain: 0.14,
+      malletSheen: 0.08,
+      reverbWet: 0.34,
     });
   }
 
-  // --- 2. Silky Ribbon-Air Candy Swap ---
+  // --- 2. Silky Tactile Candy-Glide Swap (100% Pure Tonal, Zero Noise!) ---
   public playSwap(): void {
     this.unlocked = true;
-    if (!this.canTrigger('swap', 55)) return;
+    if (!this.canTrigger('swap', 60)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
 
-    this.playSilkAir(ctx, now, 0.14, 0.09, 'bandpass', 460, 1450, 0.85);
-    this.playVelvetTone(ctx, 330, now, 0.14, 0.11, {
-      type: 'sine',
-      attack: 0.018,
-      pitchEnd: 530,
-      pitchTime: 0.11,
-      overtoneRatio: 2.0,
-      overtoneGain: 0.08,
-      reverbWet: 0.28,
+    this.playStudioVoice(ctx, 460, now, 0.14, 0.105, {
+      pitchStartMult: 0.75,
+      pitchGlideSec: 0.068,
+      attack: 0.012,
+      reverbWet: 0.3,
     });
-    this.playVelvetTone(ctx, 495, now + 0.032, 0.11, 0.055, {
-      type: 'sine',
-      attack: 0.016,
-      pitchEnd: 620,
-      pitchTime: 0.08,
-      overtoneGain: 0,
-      reverbWet: 0.35,
+    this.playStudioVoice(ctx, 620, now + 0.042, 0.15, 0.08, {
+      pitchStartMult: 0.86,
+      pitchGlideSec: 0.05,
+      attack: 0.012,
+      octaveGain: 0.1,
+      malletSheen: 0.06,
+      reverbWet: 0.34,
     });
   }
 
-  // --- 3. Cushioned Soft Rubbery Bounce-Back ---
+  // --- 3. Cushioned Elastic Candy Bounce-Back (Invalid Swap) ---
   public playInvalidSwap(): void {
     this.unlocked = true;
-    if (!this.canTrigger('invalid', 110)) return;
+    if (!this.canTrigger('invalid', 125)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
 
-    this.playVelvetTone(ctx, 250, now, 0.13, 0.13, {
-      type: 'sine',
-      attack: 0.018,
-      pitchEnd: 175,
-      pitchTime: 0.1,
-      overtoneGain: 0,
-      reverbWet: 0.18,
-    });
-    this.playVelvetTone(ctx, 196, now + 0.095, 0.16, 0.11, {
-      type: 'sine',
-      attack: 0.018,
-      pitchEnd: 138,
-      pitchTime: 0.13,
-      overtoneGain: 0,
+    this.playStudioVoice(ctx, 215, now, 0.14, 0.12, {
+      pitchStartMult: 1.2,
+      pitchGlideSec: 0.065,
+      attack: 0.014,
       reverbWet: 0.22,
+    });
+    this.playStudioVoice(ctx, 168, now + 0.095, 0.17, 0.11, {
+      pitchStartMult: 1.15,
+      pitchGlideSec: 0.08,
+      attack: 0.014,
+      reverbWet: 0.26,
     });
   }
 
-  // --- 4. Soft Wooden-Pearl Candy Landing Raindrops ---
+  // --- 4. Plush Glazed-Marble Candy Landing Droplets ---
   public playDrop(count = 3): void {
-    if (!this.canTrigger('drop', 65)) return;
+    if (!this.canTrigger('drop', 72)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
     const taps = Math.min(4, Math.max(1, count));
-    const notes = [329.63, 392.0, 440.0, 523.25];
+    const notes = [392.0, 440.0, 493.88, 523.25];
     for (let i = 0; i < taps; i++) {
-      const t = now + i * 0.034;
+      const t = now + i * 0.036;
       const pan = (i % 2 === 0 ? -1 : 1) * 0.16;
-      this.playVelvetTone(ctx, notes[i % notes.length], t, 0.085, 0.034, {
-        type: 'sine',
-        attack: 0.014,
-        pitchEnd: notes[i % notes.length] * 0.86,
-        pitchTime: 0.06,
-        overtoneGain: 0,
+      this.playStudioVoice(ctx, notes[i % notes.length], t, 0.095, 0.042, {
+        pitchStartMult: 1.12,
+        pitchGlideSec: 0.032,
+        attack: 0.01,
+        malletSheen: 0.06,
         pan,
         reverbWet: 0.24,
       });
     }
   }
 
-  // --- 5. Iconic Smooth Escalating Candy Crush Harmonics ---
+  // --- 5. Premium AAA Studio Candy Crash: Tactile Liquid-Candy Pop + Concert Marimba-Harp Cascade ---
   public playMatch(comboStep: number): void {
     this.unlocked = true;
+    if (!this.canTrigger('match', 80)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
 
-    // Warm, silky C-Major ascending chime scale (stays lush & musical even at high combos)
+    // Signature joyous Candy Kingdom ascending studio scale (effortless musical lift on every cascade!)
     const scale = [
-      440.0,  // A4
-      493.88, // B4
-      523.25, // C5
-      587.33, // D5
-      659.25, // E5
-      783.99, // G5
-      880.0,  // A5
-      987.77, // B5
-      1046.5, // C6
-      1174.66,// D6
+      523.25,  // C5 (1x)
+      587.33,  // D5 (2x)
+      659.25,  // E5 (3x)
+      783.99,  // G5 (4x)
+      880.0,   // A5 (5x)
+      987.77,  // B5 (6x)
+      1046.5,  // C6 (7x)
+      1174.66, // D6 (8x)
+      1318.51, // E6 (9x+)
     ];
     const stepIdx = Math.min(Math.max(0, comboStep - 1), scale.length - 1);
     const root = scale[stepIdx];
+    const energy = Math.min(1.22, 0.98 + comboStep * 0.035);
 
-    // Layer A: Smooth rounded water-bubble pop
-    this.playVelvetTone(ctx, root * 1.18, now, 0.075, 0.095, {
-      type: 'sine',
-      attack: 0.01,
-      pitchEnd: root * 0.62,
-      pitchTime: 0.055,
-      overtoneGain: 0,
-      reverbWet: 0.2,
+    // Layer 1: Tactile glossy double candy-burst "bloop-pop!" (stereo left -> right)
+    this.playStudioVoice(ctx, root * 0.88, now, 0.115, 0.145 * energy, {
+      pitchStartMult: 0.62,
+      pitchGlideSec: 0.036,
+      attack: 0.007,
+      malletSheen: 0.11,
+      pan: -0.22,
+      reverbWet: 0.28,
+    });
+    this.playStudioVoice(ctx, root * 1.12, now + 0.032, 0.125, 0.12 * energy, {
+      pitchStartMult: 0.68,
+      pitchGlideSec: 0.034,
+      attack: 0.0075,
+      malletSheen: 0.1,
+      pan: 0.22,
+      reverbWet: 0.34,
     });
 
-    // Layer B: Warm stereo-chorused marimba & celesta triad
-    const triad = comboStep >= 4 ? [1, 1.25, 1.5, 2.0] : [1, 1.25, 1.5];
-    const pans = [-0.22, 0.18, -0.1, 0.24];
-    triad.forEach((mult, idx) => {
-      const t0 = now + idx * 0.028;
-      const vol = (0.13 / (1 + idx * 0.42)) * Math.min(1.15, 0.96 + comboStep * 0.03);
-      this.playVelvetTone(ctx, root * mult, t0, 0.36 + idx * 0.05, vol, {
-        type: 'sine',
-        attack: 0.016,
-        overtoneRatio: 2.0,
-        overtoneGain: idx === 0 ? 0.16 : 0.08,
-        chorus: idx <= 1,
-        pan: pans[idx],
-        reverbWet: 0.48 + idx * 0.08,
-      });
+    // Layer 2: Warm plush candy-body cushion (makes every match feel rich & satisfying on phone speakers)
+    this.playStudioVoice(ctx, Math.max(145, root * 0.32), now, 0.11, 0.115 * energy, {
+      pitchStartMult: 1.32,
+      pitchGlideSec: 0.04,
+      attack: 0.008,
+      reverbWet: 0.12,
     });
 
-    // Layer C: Soft velvety stardust shimmer on 3x+ cascades
-    if (comboStep >= 3) {
-      this.playVelvetTone(ctx, Math.min(root * 2.0, 1760), now + 0.08, 0.44, 0.048, {
-        type: 'sine',
-        attack: 0.025,
+    // Layer 3: Concert Glass-Marimba & Harp Studio Chime (root + glowing fifth + sparkle octave on 2x+)
+    this.playStudioVoice(ctx, root, now + 0.012, 0.42, 0.175 * energy, {
+      attack: 0.009,
+      pan: -0.1,
+      reverbWet: 0.42,
+      octaveGain: 0.16,
+      malletSheen: 0.13,
+      chorus: true,
+    });
+    this.playStudioVoice(ctx, root * 1.5, now + 0.052, 0.44, 0.108 * energy, {
+      attack: 0.012,
+      pan: 0.16,
+      reverbWet: 0.48,
+      octaveGain: 0.1,
+      malletSheen: 0.08,
+      chorus: comboStep >= 2,
+    });
+
+    if (comboStep >= 2) {
+      this.playStudioVoice(ctx, Math.min(root * 2.0, 2100), now + 0.086, 0.48, 0.075 * energy, {
+        attack: 0.015,
+        pan: -0.18,
+        reverbWet: 0.56,
         chorus: true,
-        reverbWet: 0.72,
       });
     }
   }
 
-  // --- 6. Smooth Magical Harp Chime When Crafting Special Candies ---
+  // --- 6. Studio Magical Harp-Celesta Swirl When Crafting Special Candies ---
   public playSpecialCreate(
     special: 'striped-h' | 'striped-v' | 'wrapped' | 'color-bomb' = 'striped-h'
   ): void {
-    if (!this.canTrigger('special', 100)) return;
+    if (!this.canTrigger('special', 120)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
     const notes =
       special === 'color-bomb'
-        ? [523.25, 659.25, 783.99, 987.77, 1046.5, 1318.51, 1567.98]
+        ? [523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98]
         : special === 'wrapped'
           ? [440, 554.37, 659.25, 880, 1108.73]
           : [523.25, 659.25, 783.99, 1046.5];
 
     notes.forEach((freq, i) => {
-      const t = now + i * 0.038;
-      this.playVelvetTone(ctx, freq, t, 0.38, 0.088, {
-        type: 'sine',
-        attack: 0.018,
-        overtoneRatio: 2.0,
-        overtoneGain: 0.1,
-        chorus: i >= notes.length - 2,
-        pan: ((i % 2 === 0 ? -1 : 1) * 0.2),
-        reverbWet: 0.68,
+      const t = now + i * 0.042;
+      this.playStudioVoice(ctx, freq, t, 0.46, 0.112, {
+        attack: 0.011,
+        pan: (i % 2 === 0 ? -1 : 1) * 0.22,
+        reverbWet: 0.52,
+        octaveGain: 0.12,
+        malletSheen: 0.09,
+        chorus: true,
       });
     });
   }
 
-  // --- 7. Glossy Smooth Liquid-Jelly Bubble Pop ---
+  // --- 7. Glossy Studio Liquid-Jelly Pop & Droplet ---
   public playJellyClear(): void {
-    if (!this.canTrigger('jelly', 75)) return;
+    if (!this.canTrigger('jelly', 110)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
 
-    this.playVelvetTone(ctx, 410, now, 0.14, 0.115, {
-      type: 'sine',
-      attack: 0.014,
-      pitchEnd: 920,
-      pitchTime: 0.11,
-      overtoneGain: 0.06,
-      reverbWet: 0.5,
+    this.playStudioVoice(ctx, 840, now, 0.18, 0.14, {
+      pitchStartMult: 0.52,
+      pitchGlideSec: 0.072,
+      attack: 0.009,
+      octaveGain: 0.12,
+      malletSheen: 0.09,
+      reverbWet: 0.4,
     });
-    this.playSilkAir(ctx, now + 0.018, 0.11, 0.055, 'bandpass', 1800, 3200, 1.0);
   }
 
-  // --- 8. Smooth Crisp Meringue / Frosting Cookie Snap ---
+  // --- 8. Pure Smooth Caramel-Woodblock / Frosting Pop (Zero Noise/Static!) ---
   public playCrunch(): void {
-    if (!this.canTrigger('crunch', 75)) return;
+    if (!this.canTrigger('crunch', 110)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
 
-    // Warm cookie-snap body + smooth velvety wafer crumble (zero harsh hiss)
-    this.playVelvetTone(ctx, 185, now, 0.11, 0.15, {
-      type: 'sine',
-      attack: 0.01,
-      pitchEnd: 74,
-      pitchTime: 0.09,
-      overtoneGain: 0,
-      reverbWet: 0.2,
-    });
-    this.playSilkAir(ctx, now, 0.1, 0.14, 'bandpass', 1650, 720, 0.95);
-    this.playSilkAir(ctx, now + 0.03, 0.11, 0.09, 'bandpass', 2400, 1100, 0.85);
-  }
-
-  // --- 9. Silky Striped Candy Star-Beam Sweep ---
-  public playLaser(): void {
-    if (!this.canTrigger('laser', 80)) return;
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    this.duckBgm(0.38);
-
-    // Warm velvety sub bloom
-    this.playVelvetTone(ctx, 140, now, 0.22, 0.19, {
-      type: 'sine',
-      attack: 0.015,
-      pitchEnd: 52,
-      pitchTime: 0.18,
-      overtoneGain: 0,
+    // Clean tactile dual-tone marimba-wafer snap (100% pure harmonic, zero 'frrr' static!)
+    this.playStudioVoice(ctx, 156, now, 0.12, 0.18, {
+      pitchStartMult: 1.55,
+      pitchGlideSec: 0.048,
+      attack: 0.007,
+      malletSheen: 0.08,
       reverbWet: 0.18,
     });
-    // Silky dual-harmonic starbeam glide (no harsh sawtooth!)
-    this.playVelvetTone(ctx, 1080, now, 0.34, 0.13, {
-      type: 'triangle',
-      attack: 0.018,
-      pitchEnd: 310,
-      pitchTime: 0.28,
-      chorus: true,
-      overtoneRatio: 2.0,
-      overtoneGain: 0.08,
-      reverbWet: 0.56,
+    this.playStudioVoice(ctx, 360, now + 0.022, 0.095, 0.11, {
+      pitchStartMult: 1.38,
+      pitchGlideSec: 0.036,
+      attack: 0.007,
+      pan: 0.16,
+      malletSheen: 0.1,
+      reverbWet: 0.24,
     });
-    this.playVelvetTone(ctx, 1560, now + 0.012, 0.28, 0.075, {
-      type: 'sine',
-      attack: 0.018,
-      pitchEnd: 520,
-      pitchTime: 0.24,
-      overtoneGain: 0,
-      reverbWet: 0.65,
-    });
-    // Soft luminous air swoosh
-    this.playSilkAir(ctx, now, 0.3, 0.11, 'bandpass', 2800, 780, 0.9);
-  }
-
-  // --- 10. Creamy Deep Wrapped Candy Boom + Chime Bloom ---
-  public playBlast(): void {
-    if (!this.canTrigger('blast', 90)) return;
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    this.duckBgm(0.48);
-
-    // Deep plush sub-bass cushion
-    this.playVelvetTone(ctx, 145, now, 0.42, 0.27, {
-      type: 'sine',
-      attack: 0.016,
-      pitchEnd: 40,
-      pitchTime: 0.32,
-      overtoneRatio: 2.0,
-      overtoneGain: 0.12,
+    this.playStudioVoice(ctx, 540, now + 0.046, 0.11, 0.08, {
+      pitchStartMult: 1.18,
+      pitchGlideSec: 0.032,
+      attack: 0.008,
+      pan: -0.14,
       reverbWet: 0.28,
     });
-    // Soft muffled air-puff shockwave
-    this.playSilkAir(ctx, now, 0.32, 0.18, 'lowpass', 1900, 320, 0.7);
-    // Warm sparkling scatter chimes
-    [659.25, 880.0, 1174.66].forEach((f, idx) => {
-      this.playVelvetTone(ctx, f, now + 0.05 + idx * 0.036, 0.32, 0.058, {
-        type: 'sine',
-        attack: 0.018,
-        chorus: true,
-        pan: (idx - 1) * 0.24,
-        reverbWet: 0.68,
+  }
+
+  // --- 9. Pure Crystal Striped Candy Star-Beam Sweep ---
+  public playLaser(): void {
+    if (!this.canTrigger('laser', 120)) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    this.duckBgm(0.42);
+
+    this.playStudioVoice(ctx, 98, now, 0.28, 0.22, {
+      pitchStartMult: 1.75,
+      pitchGlideSec: 0.1,
+      attack: 0.011,
+      reverbWet: 0.22,
+    });
+    this.playStudioVoice(ctx, 390, now, 0.4, 0.16, {
+      pitchStartMult: 2.55,
+      pitchGlideSec: 0.22,
+      attack: 0.012,
+      reverbWet: 0.48,
+      octaveGain: 0.14,
+      malletSheen: 0.09,
+      chorus: true,
+    });
+    this.playStudioVoice(ctx, 660, now + 0.024, 0.36, 0.11, {
+      pitchStartMult: 2.1,
+      pitchGlideSec: 0.2,
+      attack: 0.014,
+      pan: 0.22,
+      reverbWet: 0.52,
+      octaveGain: 0.08,
+    });
+  }
+
+  // --- 10. Cinema-Grade Plush Wrapped Candy BOOM + Golden Chime Scatter ---
+  public playBlast(): void {
+    if (!this.canTrigger('blast', 125)) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    this.duckBgm(0.5);
+
+    this.playStudioVoice(ctx, 56, now, 0.46, 0.31, {
+      pitchStartMult: 2.5,
+      pitchGlideSec: 0.15,
+      attack: 0.012,
+      reverbWet: 0.26,
+    });
+    this.playStudioVoice(ctx, 118, now + 0.015, 0.28, 0.17, {
+      pitchStartMult: 1.9,
+      pitchGlideSec: 0.11,
+      attack: 0.011,
+      reverbWet: 0.24,
+    });
+    [587.33, 783.99, 1046.5, 1318.51].forEach((f, idx) => {
+      this.playStudioVoice(ctx, f, now + 0.038 + idx * 0.038, 0.4, 0.098, {
+        attack: 0.011,
+        pan: -0.24 + idx * 0.16,
+        reverbWet: 0.54,
+        octaveGain: 0.11,
+        malletSheen: 0.1,
+        chorus: idx >= 2,
       });
     });
   }
 
-  // --- 11. Dreamy Rainbow Color Bomb Harp Symphony ---
+  // --- 11. Orchestral Rainbow Color Bomb Harp-Celesta Symphony ---
   public playColorBomb(): void {
-    if (!this.canTrigger('bomb', 120)) return;
+    if (!this.canTrigger('bomb', 150)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    this.duckBgm(0.65);
+    this.duckBgm(0.68);
 
-    // Warm velvety bass pad
-    this.playVelvetTone(ctx, 130.81, now, 0.68, 0.17, {
-      type: 'sine',
-      attack: 0.035,
-      overtoneRatio: 2.0,
-      overtoneGain: 0.2,
+    this.playStudioVoice(ctx, 130.81, now, 0.68, 0.21, {
+      pitchStartMult: 1.35,
+      pitchGlideSec: 0.11,
+      attack: 0.022,
+      reverbWet: 0.42,
       chorus: true,
-      reverbWet: 0.45,
     });
 
-    // Lush silk harp glissando in stereo hall
-    const freqs = [
-      523.25, 659.25, 783.99, 987.77,
-      1046.5, 1318.51, 1567.98, 1975.53,
-    ];
+    const freqs = [523.25, 659.25, 783.99, 987.77, 1046.5, 1318.51, 1567.98, 1975.53];
     freqs.forEach((f, i) => {
-      const t = now + i * 0.036;
-      this.playVelvetTone(ctx, f, t, 0.48, 0.092, {
-        type: 'sine',
-        attack: 0.018,
-        overtoneRatio: 2.0,
-        overtoneGain: 0.09,
+      const t = now + i * 0.04;
+      const pan = -0.32 + (i / (freqs.length - 1)) * 0.64;
+      this.playStudioVoice(ctx, f, t, 0.54, 0.112, {
+        attack: 0.012,
+        pan,
+        reverbWet: 0.6,
+        octaveGain: 0.12,
+        malletSheen: 0.09,
         chorus: true,
-        pan: -0.3 + (i / (freqs.length - 1)) * 0.6,
-        reverbWet: 0.74,
       });
     });
-
-    // Soft shimmering stardust breath
-    this.playSilkAir(ctx, now, 0.48, 0.085, 'bandpass', 1200, 3600, 0.9);
   }
 
   // --- 12. Warm Celebratory Combo Callout Chord Swell ---

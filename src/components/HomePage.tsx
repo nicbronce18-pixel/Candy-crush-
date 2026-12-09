@@ -1,8 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Check,
-  Maximize2,
-  Minimize2,
   Settings,
   Star,
   Trophy,
@@ -28,28 +26,6 @@ export const HomePage: React.FC<HomePageProps> = ({
 }) => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [statsOpen, setStatsOpen] = useState(false);
-  const [isFs, setIsFs] = useState(false);
-
-  useEffect(() => {
-    const onFs = () => setIsFs(Boolean(document.fullscreenElement));
-    document.addEventListener('fullscreenchange', onFs);
-    return () => document.removeEventListener('fullscreenchange', onFs);
-  }, []);
-
-  const toggleHomeFullScreen = () => {
-    soundEngine.playSelect();
-    try {
-      if (!document.fullscreenElement) {
-        document.documentElement.requestFullscreen?.().catch(() => {});
-        setIsFs(true);
-      } else {
-        document.exitFullscreen?.().catch(() => {});
-        setIsFs(false);
-      }
-    } catch {
-      setIsFs((v) => !v);
-    }
-  };
 
   const totalStars = Object.values(saveData.levelStars).reduce((a, b) => a + b, 0);
   const levelsCleared = Object.values(saveData.levelStars).filter((s) => s > 0).length;
@@ -337,24 +313,6 @@ export const HomePage: React.FC<HomePageProps> = ({
         <div className="w-2.5 h-8 bg-[#8a4d1e] border-x border-[#592c0c] -mt-3" />
       </div>
 
-      {/* TOP-RIGHT GLOSSY FULL SCREEN BUTTON */}
-      <button
-        type="button"
-        onClick={toggleHomeFullScreen}
-        aria-label={isFs ? 'Exit Full Screen' : 'Full Screen'}
-        title={isFs ? 'Exit Full Screen' : 'Full Screen Mode'}
-        className="fixed top-4 right-4 sm:top-6 sm:right-6 z-20 w-12 h-12 rounded-full border-[3px] border-[#bce8ff] shadow-[0_6px_14px_rgba(0,0,0,0.35),inset_0_3px_6px_rgba(255,255,255,0.55)] flex items-center justify-center transition-transform hover:scale-105 cursor-pointer"
-        style={{
-          background: 'linear-gradient(180deg, #42c2ff 0%, #1577e0 100%)',
-        }}
-      >
-        {isFs ? (
-          <Minimize2 className="w-5 h-5 text-white drop-shadow" />
-        ) : (
-          <Maximize2 className="w-5 h-5 text-white drop-shadow" />
-        )}
-      </button>
-
       {/* BOTTOM-LEFT GLOSSY PINK SETTINGS ORB */}
       <button
         type="button"
@@ -427,28 +385,39 @@ export const HomePage: React.FC<HomePageProps> = ({
               <div className="text-[11px] font-semibold text-pink-200 mb-2">
                 Play Page 3D Backdrop
               </div>
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="grid grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onChangeTheme('beach')}
+                  className={`py-1.5 px-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                    saveData.sceneTheme === 'beach'
+                      ? 'bg-sky-500 text-white'
+                      : 'bg-white/10 text-white/75 hover:bg-white/15'
+                  }`}
+                >
+                  3D Beach
+                </button>
                 <button
                   type="button"
                   onClick={() => onChangeTheme('meadow')}
-                  className={`py-1.5 px-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  className={`py-1.5 px-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
                     saveData.sceneTheme === 'meadow'
                       ? 'bg-emerald-500 text-white'
                       : 'bg-white/10 text-white/75 hover:bg-white/15'
                   }`}
                 >
-                  Sunny Meadow
+                  Meadow
                 </button>
                 <button
                   type="button"
                   onClick={() => onChangeTheme('factory')}
-                  className={`py-1.5 px-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  className={`py-1.5 px-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
                     saveData.sceneTheme === 'factory'
                       ? 'bg-pink-500 text-white'
                       : 'bg-white/10 text-white/75 hover:bg-white/15'
                   }`}
                 >
-                  Candy Factory
+                  Factory
                 </button>
               </div>
             </div>
