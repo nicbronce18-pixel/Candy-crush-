@@ -1,0 +1,6 @@
+{
+  "name": "Sugar Crush 3D",
+  "description": "A glossy 3D Candy Crush match-3 puzzle game with smooth physics animations, explosive special candy combos, switchable 3D board camera angles, and endless handcrafted levels.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
