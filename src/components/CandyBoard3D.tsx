@@ -1,7 +1,6 @@
 import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { createCandyResourcePool, CandyResourcePool } from '../game/candyMeshes';
 import {
   applyGravityAndRefill,
@@ -10,10 +9,12 @@ import {
   checkSpecialComboSwap,
   countFrosting,
   countJelly,
+  countLicorice,
   createInitialBoard,
   executeSpecialCombo,
   findMatchGroups,
   findValidMoves,
+  ResolutionResult,
   resolveMatchesOnBoard,
   shuffleBoardInPlace,
 } from '../game/engine';
@@ -23,12 +24,14 @@ import {
   BOARD_ANGLE_PRESETS,
   BoardAngleId,
   BoardCoord,
+  BoardGlassStyle,
   BoosterType,
   CANDY_HEX,
   CandyColor,
   CellData,
   GameHudState,
   LevelConfig,
+  SceneThemeId,
   SpecialType,
   VfxEvent,
 } from '../game/types';
@@ -38,11 +41,15 @@ export interface CandyBoard3DHandle {
   triggerShuffle: (free?: boolean) => void;
   restartLevel: () => void;
   resetCamera: () => void;
+  addExtraMoves: (count: number) => void;
 }
 
 interface CandyBoard3DProps {
   levelConfig: LevelConfig;
   boardAngle: BoardAngleId;
+  sceneTheme: SceneThemeId;
+  glassStyle: BoardGlassStyle;
+  fullScreenZoom: boolean;
   activeBooster: BoosterType | null;
   boosters: Record<BoosterType, number>;
   onHudUpdate: (hud: GameHudState) => void;
@@ -63,9 +70,13 @@ interface CandyVisual {
   targetX: number;
   targetY: number;
   targetZ: number;
+  dragX: number;
+  dragY: number;
   squash: number;
   popScale: number;
+  popPhase: number;
   isDying: boolean;
+  spinAura: THREE.Object3D | null;
 }
 
 interface ActiveLaser {
@@ -125,6 +136,9 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
     {
       levelConfig,
       boardAngle,
+      sceneTheme,
+      glassStyle,
+      fullScreenZoom,
       activeBooster,
       boosters,
       onHudUpdate,
@@ -143,6 +157,9 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
     const propsRef = useRef({
       levelConfig,
       boardAngle,
+      sceneTheme,
+      glassStyle,
+      fullScreenZoom,
       activeBooster,
       boosters,
       onHudUpdate,
@@ -155,6 +172,9 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
     propsRef.current = {
       levelConfig,
       boardAngle,
+      sceneTheme,
+      glassStyle,
+      fullScreenZoom,
       activeBooster,
       boosters,
       onHudUpdate,
@@ -168,8 +188,11 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
     const controllerRef = useRef<{
       loadLevel: (cfg: LevelConfig) => void;
       setCameraPreset: (angleId: BoardAngleId) => void;
+      setSceneTheme: (theme: SceneThemeId) => void;
+      refreshBoardStyle: () => void;
       triggerHint: () => void;
       triggerShuffle: (free?: boolean) => void;
+      addExtraMoves: (count: number) => void;
       syncBoosterHighlight: (b: BoosterType | null) => void;
     } | null>(null);
 
@@ -178,6 +201,7 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
       triggerShuffle: (free?: boolean) => controllerRef.current?.triggerShuffle(free),
       restartLevel: () => controllerRef.current?.loadLevel(propsRef.current.levelConfig),
       resetCamera: () => controllerRef.current?.setCameraPreset(propsRef.current.boardAngle),
+      addExtraMoves: (count: number) => controllerRef.current?.addExtraMoves(count),
     }));
 
     // React to levelConfig changes without recreating WebGLRenderer
@@ -185,10 +209,18 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
       controllerRef.current?.loadLevel(levelConfig);
     }, [levelConfig]);
 
-    // React to board angle preset changes smoothly
+    // React to board angle preset or fullscreen zoom changes smoothly
     useEffect(() => {
       controllerRef.current?.setCameraPreset(boardAngle);
-    }, [boardAngle]);
+    }, [boardAngle, fullScreenZoom]);
+
+    useEffect(() => {
+      controllerRef.current?.setSceneTheme(sceneTheme);
+    }, [sceneTheme]);
+
+    useEffect(() => {
+      controllerRef.current?.refreshBoardStyle();
+    }, [glassStyle]);
 
     useEffect(() => {
       controllerRef.current?.syncBoosterHighlight(activeBooster);
@@ -199,17 +231,24 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
       if (!container) return;
 
       const isSoftwareGl = detectSoftwareGl();
+      const isMobile =
+        (typeof window.matchMedia === 'function' &&
+          window.matchMedia('(pointer: coarse)').matches) ||
+        Math.min(window.innerWidth, window.innerHeight) < 768;
+      const enableShadows = !isSoftwareGl && !isMobile;
 
       // --- 1. Renderer & Scene Setup ---
       const renderer = new THREE.WebGLRenderer({
         antialias: !isSoftwareGl,
         powerPreference: 'high-performance',
+        stencil: false,
       });
       renderer.outputColorSpace = THREE.SRGBColorSpace;
-      renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.12;
-      renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
-      renderer.shadowMap.enabled = !isSoftwareGl;
+      renderer.toneMapping = THREE.NeutralToneMapping;
+      renderer.toneMappingExposure = 1.1;
+      const maxDpr = isSoftwareGl ? 1 : isMobile ? 1.5 : 2;
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
+      renderer.shadowMap.enabled = enableShadows;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
 
@@ -230,19 +269,50 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
       renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
 
       const scene = new THREE.Scene();
-      scene.background = new THREE.Color(0x1b0b18);
-      scene.fog = new THREE.FogExp2(0x1b0b18, 0.024);
+      scene.background = new THREE.Color(0x23092b);
+      // No fog haze over the board so every candy and tile stays 100% crisp and vibrant
+      scene.fog = null;
 
-      // Mandatory Studio Environment Reflection (RoomEnvironment)
+      // Custom High-Contrast Candy Studio Softbox Environment (crisp curved specular catchlights with zero milky washout!)
       const pmremGenerator = new THREE.PMREMGenerator(renderer);
-      const envTexture = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+      const studioEnvScene = new THREE.Scene();
+      studioEnvScene.background = new THREE.Color(0x160824);
+      const envBoxGeo = new THREE.PlaneGeometry(1, 1);
+      const addSoftbox = (
+        pos: [number, number, number],
+        scale: [number, number],
+        colorHex: number,
+        intensity: number
+      ) => {
+        const c = new THREE.Color(colorHex).multiplyScalar(intensity);
+        const m = new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide });
+        const mesh = new THREE.Mesh(envBoxGeo, m);
+        mesh.position.set(pos[0], pos[1], pos[2]);
+        mesh.scale.set(scale[0], scale[1], 1);
+        mesh.lookAt(0, 0, 0);
+        studioEnvScene.add(mesh);
+        return m;
+      };
+      const envMats = [
+        // Crisp overhead-left white softbox for iconic candy crescent highlights
+        addSoftbox([-6, 8, 9], [6.5, 3.2], 0xffffff, 2.3),
+        // Upper-right cool sky rim strip
+        addSoftbox([8, 6, 6], [4.5, 2.4], 0xcfeaff, 1.5),
+        // Warm lower-right caramel bounce card for lush candy underside depth
+        addSoftbox([4, -7, 8], [6.0, 2.2], 0xffcc88, 0.9),
+        // Soft magenta-pink rear halo accent
+        addSoftbox([-8, -2, -5], [5.5, 4.0], 0xff66cc, 1.0),
+      ];
+      const envTexture = pmremGenerator.fromScene(studioEnvScene, 0.035).texture;
       scene.environment = envTexture;
+      envBoxGeo.dispose();
+      envMats.forEach((m) => m.dispose());
       pmremGenerator.dispose();
 
       // Camera & OrbitControls
       const width = container.clientWidth || window.innerWidth;
       const height = container.clientHeight || window.innerHeight;
-      const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 100);
+      const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 150);
       camera.position.set(0, 0.05, 11.9);
 
       const controls = new OrbitControls(camera, renderer.domElement);
@@ -250,7 +320,7 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
       controls.dampingFactor = 0.07;
       controls.enablePan = false;
       controls.minDistance = 7.6;
-      controls.maxDistance = 20;
+      controls.maxDistance = 60;
       controls.maxPolarAngle = Math.PI * 0.72;
       controls.minPolarAngle = Math.PI * 0.14;
       controls.target.set(0, -0.05, 0);
@@ -261,15 +331,15 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
       };
       controls.enabled = false;
 
-      // Warm Candy Factory 3-Point + Caramel Bounce Studio Lighting
-      const hemiLight = new THREE.HemisphereLight(0xdcebff, 0x6b2818, 1.05);
+      // Calibrated 3-Point Studio Candy Rig (rich saturated hues + razor-sharp glossy catchlights)
+      const hemiLight = new THREE.HemisphereLight(0xfff6fc, 0x3c1038, 0.85);
       scene.add(hemiLight);
 
-      const keyLight = new THREE.DirectionalLight(0xfff4e0, 2.45);
-      keyLight.position.set(5, 9, 12);
-      if (!isSoftwareGl) {
+      const keyLight = new THREE.DirectionalLight(0xfffdf8, 1.85);
+      keyLight.position.set(5, 9, 13);
+      if (enableShadows) {
         keyLight.castShadow = true;
-        keyLight.shadow.mapSize.set(1024, 1024);
+        keyLight.shadow.mapSize.set(512, 512);
         keyLight.shadow.camera.left = -8;
         keyLight.shadow.camera.right = 8;
         keyLight.shadow.camera.top = 8;
@@ -279,19 +349,130 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
       }
       scene.add(keyLight);
 
-      const rimLight = new THREE.DirectionalLight(0xff4db8, 1.65);
-      rimLight.position.set(-7, 3, -5);
+      // Front-left crisp specular catchlight for glossy liquid-candy dome reflections
+      const frontSpecLight = new THREE.DirectionalLight(0xffffff, 0.62);
+      frontSpecLight.position.set(-4.5, 5.5, 12);
+      scene.add(frontSpecLight);
+
+      const rimLight = new THREE.DirectionalLight(0xff42be, 1.25);
+      rimLight.position.set(-7, 3, -4);
       scene.add(rimLight);
 
-      const caramelBounce = new THREE.DirectionalLight(0xffa066, 0.85);
-      caramelBounce.position.set(0, -5, 9);
+      const caramelBounce = new THREE.DirectionalLight(0xffb347, 0.68);
+      caramelBounce.position.set(2, -5, 9);
       scene.add(caramelBounce);
 
-      // Resource Pools & Candy Factory Backdrop
-      const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
-      const candyPool: CandyResourcePool = createCandyResourcePool(isSoftwareGl, maxAnisotropy);
-      const factory = createCandyFactoryBackdrop(isSoftwareGl, maxAnisotropy);
+      // Resource Pools & Dual 3D Backdrops (Candy Factory + Sunny Candy Meadow)
+      const maxAnisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+      const candyPool: CandyResourcePool = createCandyResourcePool(
+        isSoftwareGl,
+        maxAnisotropy,
+        enableShadows
+      );
+      const factory = createCandyFactoryBackdrop(!enableShadows, maxAnisotropy);
       scene.add(factory.group);
+
+      // Sunny Candy Meadow Backdrop (matching pastel green/teal sky & pink marshmallow trees from Images 3 & 4!)
+      const meadowGroup = new THREE.Group();
+      const meadowGeos: THREE.BufferGeometry[] = [];
+      const meadowMats: THREE.Material[] = [];
+      const trackMGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+        meadowGeos.push(g);
+        return g;
+      };
+      const trackMMat = <T extends THREE.Material>(m: T): T => {
+        meadowMats.push(m);
+        return m;
+      };
+
+      const meadowHillMat1 = trackMMat(
+        new THREE.MeshStandardMaterial({ color: 0x70c79e, roughness: 0.72, metalness: 0.02 })
+      );
+      const meadowHillMat2 = trackMMat(
+        new THREE.MeshStandardMaterial({ color: 0x3b8686, roughness: 0.78, metalness: 0.02 })
+      );
+      const pinkPillarMat = trackMMat(
+        new THREE.MeshPhysicalMaterial({
+          color: 0xffa6d0,
+          emissive: 0x5c1a3c,
+          emissiveIntensity: 0.2,
+          roughness: 0.25,
+          clearcoat: 0.8,
+        })
+      );
+      const mintLeafMat = trackMMat(
+        new THREE.MeshStandardMaterial({ color: 0x56a388, roughness: 0.65 })
+      );
+
+      // Soft rolling hills behind & below the board
+      const hillGeo = trackMGeo(new THREE.SphereGeometry(9, 28, 18));
+      const hillLeft = new THREE.Mesh(hillGeo, meadowHillMat1);
+      hillLeft.scale.set(1.6, 0.55, 0.7);
+      hillLeft.position.set(-7, -6.5, -5.5);
+
+      const hillRight = new THREE.Mesh(hillGeo, meadowHillMat1);
+      hillRight.scale.set(1.7, 0.6, 0.7);
+      hillRight.position.set(7.2, -6.4, -5.8);
+
+      const bushFrontL = new THREE.Mesh(hillGeo, meadowHillMat2);
+      bushFrontL.scale.set(1.1, 0.42, 0.4);
+      bushFrontL.position.set(-4.5, -6.2, -2.8);
+
+      const bushFrontR = new THREE.Mesh(hillGeo, meadowHillMat2);
+      bushFrontR.scale.set(1.2, 0.44, 0.4);
+      bushFrontR.position.set(4.8, -6.2, -2.8);
+
+      // Pastel pink marshmallow spire trees on the left/right edges (just like Image 3 & 4!)
+      const spireGeo = trackMGeo(new THREE.CapsuleGeometry(0.85, 2.2, 10, 16));
+      const tipGeo = trackMGeo(new THREE.ConeGeometry(0.32, 0.8, 12));
+      const spire1 = new THREE.Mesh(spireGeo, pinkPillarMat);
+      spire1.position.set(-6.1, 0.4, -3.4);
+      const tip1 = new THREE.Mesh(tipGeo, mintLeafMat);
+      tip1.position.set(-6.1, 2.55, -3.4);
+
+      const spire2 = new THREE.Mesh(spireGeo, pinkPillarMat);
+      spire2.scale.setScalar(0.8);
+      spire2.position.set(-7.6, -1.2, -3.8);
+      const tip2 = new THREE.Mesh(tipGeo, mintLeafMat);
+      tip2.scale.setScalar(0.8);
+      tip2.position.set(-7.6, 0.55, -3.8);
+
+      const spire3 = new THREE.Mesh(spireGeo, pinkPillarMat);
+      spire3.scale.setScalar(0.9);
+      spire3.position.set(6.7, -0.3, -3.6);
+      const tip3 = new THREE.Mesh(tipGeo, mintLeafMat);
+      tip3.scale.setScalar(0.9);
+      tip3.position.set(6.7, 1.65, -3.6);
+
+      meadowGroup.add(hillLeft, hillRight, bushFrontL, bushFrontR, spire1, tip1, spire2, tip2, spire3, tip3);
+      scene.add(meadowGroup);
+
+      const applySceneTheme = (theme: SceneThemeId) => {
+        const isMeadow = theme === 'meadow';
+        factory.group.visible = !isMeadow;
+        meadowGroup.visible = isMeadow;
+        scene.fog = null;
+        if (isMeadow) {
+          scene.background = new THREE.Color(0x42c99e);
+          hemiLight.color.set(0xffffff);
+          hemiLight.groundColor.set(0x269974);
+          hemiLight.intensity = 0.95;
+          rimLight.color.set(0x38bdf8);
+          rimLight.intensity = 1.0;
+          caramelBounce.color.set(0xffe066);
+          caramelBounce.intensity = 0.62;
+        } else {
+          scene.background = new THREE.Color(0x23092b);
+          hemiLight.color.set(0xfff6fc);
+          hemiLight.groundColor.set(0x3c1038);
+          hemiLight.intensity = 0.85;
+          rimLight.color.set(0xff42be);
+          rimLight.intensity = 1.25;
+          caramelBounce.color.set(0xffb347);
+          caramelBounce.intensity = 0.68;
+        }
+      };
+      applySceneTheme(propsRef.current.sceneTheme);
 
       // Scene Groups for Board, Candies, Obstacles, Selection, VFX
       const boardRoot = new THREE.Group();
@@ -329,37 +510,131 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
       hoverRing.position.z = 0.42;
       boardRoot.add(hoverRing);
 
-      // Shared Board Tile Materials (translucent deep navy glass + bright glowing frosted ice-blue rim!)
-      const tileMatA = new THREE.MeshPhysicalMaterial({
-        color: 0x1c2b4f,
-        emissive: 0x0b1635,
-        emissiveIntensity: 0.42,
-        roughness: 0.18,
-        metalness: 0.14,
-        clearcoat: 0.95,
-        transparent: true,
-        opacity: 0.84,
-      });
-      const tileMatB = new THREE.MeshPhysicalMaterial({
-        color: 0x243966,
-        emissive: 0x10224a,
-        emissiveIntensity: 0.46,
-        roughness: 0.18,
-        metalness: 0.14,
-        clearcoat: 0.95,
-        transparent: true,
-        opacity: 0.84,
-      });
-      const frameBezelMat = new THREE.MeshPhysicalMaterial({
-        color: 0xa8e0ff,
-        emissive: 0x5ab8ff,
-        emissiveIntensity: 0.72,
-        roughness: 0.12,
-        metalness: 0.1,
+      // Procedural Frosted Crystal Glass Micro-Blur Roughness & Edge Glaze Texture
+      const createFrostedGlassRoughness = () => {
+        const c = document.createElement('canvas');
+        c.width = 128;
+        c.height = 128;
+        const ctx = c.getContext('2d')!;
+        ctx.fillStyle = '#525252';
+        ctx.fillRect(0, 0, 128, 128);
+        // Subtle frosted glass crystalline micro-grain
+        for (let i = 0; i < 2400; i++) {
+          const x = Math.random() * 128;
+          const y = Math.random() * 128;
+          const v = 55 + Math.floor(Math.random() * 85);
+          ctx.fillStyle = `rgb(${v},${v},${v})`;
+          ctx.fillRect(x, y, 2, 2);
+        }
+        // Soft glossy glass center sheen fade
+        const grad = ctx.createRadialGradient(64, 64, 8, 64, 64, 64);
+        grad.addColorStop(0, 'rgba(30,30,30,0.45)');
+        grad.addColorStop(0.7, 'rgba(105,105,105,0.2)');
+        grad.addColorStop(1, 'rgba(185,185,185,0.5)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 128, 128);
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        return tex;
+      };
+      const frostedRoughTex = createFrostedGlassRoughness();
+
+      // Single glossy instanced tile material (per-tile jewel checkerboard tint applied via setColorAt)
+      const tileInstMat = new THREE.MeshPhysicalMaterial({
+        color: 0xffffff,
+        emissive: 0x3b125c,
+        emissiveIntensity: 0.24,
+        roughness: 0.14,
+        metalness: 0.12,
         clearcoat: 1.0,
+        clearcoatRoughness: 0.05,
+        envMapIntensity: 0.95,
+        transparent: false,
+        opacity: 1.0,
       });
-      const tileBoxGeo = new THREE.BoxGeometry(0.95, 0.95, 0.28);
-      const bezelBoxGeo = new THREE.BoxGeometry(1.16, 1.16, 0.22);
+
+      // Clear Crisp Tile Border Frame Material (defines every cell sharply with glossy highlights!)
+      const glassFrostBackMat = new THREE.MeshPhysicalMaterial({
+        color: 0xffffff,
+        emissive: 0x7dd3fc,
+        emissiveIntensity: 0.55,
+        roughness: 0.1,
+        metalness: 0.16,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.04,
+        transparent: false,
+        opacity: 1.0,
+      });
+
+      const frameBezelMat = new THREE.MeshPhysicalMaterial({
+        color: 0x38d9ff,
+        emissive: 0x008cff,
+        emissiveIntensity: 0.85,
+        roughness: 0.1,
+        metalness: 0.18,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.04,
+        transparent: false,
+        opacity: 1.0,
+      });
+
+      const trimMat = new THREE.MeshPhysicalMaterial({
+        color: 0xffffff,
+        emissive: 0xff4da6,
+        emissiveIntensity: 0.6,
+        roughness: 0.1,
+        metalness: 0.22,
+        clearcoat: 1.0,
+        transparent: false,
+        opacity: 1.0,
+      });
+
+      const gemMats: THREE.MeshPhysicalMaterial[] = [
+        '#ffd000',
+        '#ff1493',
+        '#00aeff',
+        '#32eb14',
+      ].map(
+        (hex) =>
+          new THREE.MeshPhysicalMaterial({
+            color: new THREE.Color(hex),
+            emissive: new THREE.Color(hex),
+            emissiveIntensity: 0.8,
+            roughness: 0.05,
+            metalness: 0.25,
+            clearcoat: 1.0,
+          })
+      );
+
+      const makeRoundedRectGeo = (half: number, rad: number, depth: number, bevel: number) => {
+        const sh = new THREE.Shape();
+        sh.moveTo(-half + rad, -half);
+        sh.lineTo(half - rad, -half);
+        sh.quadraticCurveTo(half, -half, half, -half + rad);
+        sh.lineTo(half, half - rad);
+        sh.quadraticCurveTo(half, half, half - rad, half);
+        sh.lineTo(-half + rad, half);
+        sh.quadraticCurveTo(-half, half, -half, half - rad);
+        sh.lineTo(-half, -half + rad);
+        sh.quadraticCurveTo(-half, -half, -half + rad, -half);
+        const geo = new THREE.ExtrudeGeometry(sh, {
+          depth,
+          bevelEnabled: true,
+          bevelThickness: bevel,
+          bevelSize: bevel,
+          bevelSegments: 2,
+        });
+        geo.center();
+        return geo;
+      };
+
+      // Sculpted colourful tile sitting inside a clear luminous border lip
+      const tileBoxGeo = makeRoundedRectGeo(0.415, 0.11, 0.16, 0.042);
+      const glassPaneGeo = makeRoundedRectGeo(0.475, 0.125, 0.13, 0.032);
+      const bezelBoxGeo = makeRoundedRectGeo(0.555, 0.16, 0.14, 0.055);
+      const trimBoxGeo = makeRoundedRectGeo(0.585, 0.18, 0.07, 0.04);
+      const cornerGemGeo = new THREE.OctahedronGeometry(0.115, 0);
       const proxyGeo = new THREE.BoxGeometry(0.98, 0.98, 0.72);
       const proxyMat = new THREE.MeshBasicMaterial({ visible: false });
 
@@ -420,12 +695,15 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
       let cameraShake = 0;
       let destroyed = false;
 
-      // Visual Maps
+      // Visual Maps & Static Board Caches (zero per-frame traversal overhead)
       const candyVisuals = new Map<number, CandyVisual>();
       const jellyMeshes = new Map<string, THREE.Mesh>();
       const frostingMeshes = new Map<string, THREE.Group>();
       const licoriceMeshes = new Map<string, THREE.Group>();
       const proxyMeshes: THREE.Mesh[] = [];
+      const cornerGems: THREE.Mesh[] = [];
+      let tileInstMesh: THREE.InstancedMesh | null = null;
+      let queuedSwap: [BoardCoord, BoardCoord] | null = null;
 
       // Camera Preset Smooth Transition State
       let desiredCamPos = new THREE.Vector3(0, 0.25, 13.6);
@@ -446,37 +724,100 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
         return [x, y];
       };
 
-      const computeBoardDistanceMultiplier = (): number => {
-        const aspect = camera.aspect || 1;
+      const computeBoardCameraFit = (
+        preset: (typeof BOARD_ANGLE_PRESETS)[number]
+      ): { distMult: number; yOffset: number } => {
+        const vw = container.clientWidth || window.innerWidth;
+        const vh = container.clientHeight || window.innerHeight;
+        const aspect = Math.max(0.3, vw / Math.max(1, vh));
         const maxDim = Math.max(currentConfig.cols, currentConfig.rows);
-        const baseScale = maxDim / 8.5;
-        const portraitBoost = aspect < 1.15 ? 1.18 / Math.max(0.62, aspect) : 1.0;
-        return baseScale * portraitBoost;
+        const baseScale = maxDim / 9.0;
+        const basePresetDist = Math.max(
+          1,
+          Math.hypot(preset.position[0], preset.position[1], preset.position[2])
+        );
+
+        const isMobileViewport = vw < 768 || vh < 560 || aspect < 1.0;
+
+        // Exact outer geometric half-dimensions of the board (cells + bezel/trim)
+        const boardHalfW = ((currentConfig.cols - 1) / 2) * CELL_SIZE + 0.58;
+        const boardHalfH = ((currentConfig.rows - 1) / 2) * CELL_SIZE + 0.58;
+        const tanHalfV = Math.tan(THREE.MathUtils.degToRad(preset.fov) / 2);
+        const tanHalfH = tanHalfV * aspect;
+
+        if (!isMobileViewport) {
+          // Keep desktop framing identical while ensuring wide boards never clip horizontally
+          const minDistForWidth = (boardHalfW + 0.35) / tanHalfH + 0.45;
+          const widthMult = minDistForWidth / basePresetDist;
+          const standardMult = baseScale * (aspect < 1.12 ? 1.16 / Math.max(0.42, aspect) : 0.96);
+          const fullScreenBoost = propsRef.current.fullScreenZoom ? 0.92 : 1.0;
+          return {
+            distMult: Math.max(standardMult, widthMult) * fullScreenBoost,
+            yOffset: 0,
+          };
+        }
+
+        // Responsive mobile framing: big, bold board filling ~96% of screen width with zero clipping
+        const horizontalFill = propsRef.current.fullScreenZoom ? 0.985 : 0.96;
+        const topHudPx = vh < 500 ? 64 : propsRef.current.fullScreenZoom ? 68 : 88;
+        const bottomHudPx = vh < 500 ? 58 : 72;
+        const safeVerticalFrac = Math.max(0.48, (vh - topHudPx - bottomHudPx) / Math.max(1, vh));
+        const verticalFill = safeVerticalFrac * 0.96;
+        const angleMargin = preset.id === 'classic' ? 1.0 : 1.05;
+
+        const distForWidth = ((boardHalfW / horizontalFill) / tanHalfH + 0.25) * angleMargin;
+        const distForHeight = ((boardHalfH / verticalFill) / tanHalfV + 0.25) * angleMargin;
+        const requiredDist = Math.max(distForWidth, distForHeight);
+
+        // Gently center the board inside the open space between the top header and bottom dock
+        const visibleHeightAtBoard = 2 * Math.max(1, requiredDist - 0.25) * tanHalfV;
+        const hudShiftFrac = (topHudPx - bottomHudPx) / (2 * Math.max(1, vh));
+        const yOffset = hudShiftFrac * visibleHeightAtBoard;
+
+        return {
+          distMult: requiredDist / basePresetDist,
+          yOffset,
+        };
       };
 
-      const setCameraPreset = (angleId: BoardAngleId) => {
+      const setCameraPreset = (angleId: BoardAngleId, immediate = false) => {
         const preset =
           BOARD_ANGLE_PRESETS.find((p) => p.id === angleId) || BOARD_ANGLE_PRESETS[0];
-        const distMult = computeBoardDistanceMultiplier();
+        const { distMult, yOffset } = computeBoardCameraFit(preset);
         desiredCamPos.set(
           preset.position[0] * distMult,
-          preset.position[1] * distMult,
+          preset.position[1] * distMult + yOffset,
           preset.position[2] * distMult
         );
-        desiredCamTarget.set(preset.target[0], preset.target[1], preset.target[2]);
+        desiredCamTarget.set(preset.target[0], preset.target[1] + yOffset, preset.target[2]);
         desiredFov = preset.fov;
-        isTransitioningCamera = true;
         isOrbitMode = angleId === 'orbit';
         controls.enabled = isOrbitMode;
+        controls.maxDistance = Math.max(40, desiredCamPos.distanceTo(desiredCamTarget) * 1.45);
+
+        if (immediate) {
+          camera.position.copy(desiredCamPos);
+          controls.target.copy(desiredCamTarget);
+          camera.fov = desiredFov;
+          camera.updateProjectionMatrix();
+          camera.lookAt(desiredCamTarget);
+          controls.update();
+          isTransitioningCamera = false;
+        } else {
+          isTransitioningCamera = true;
+        }
       };
 
       const emitHud = () => {
         let remaining = 0;
-        if (currentConfig.objective.type === 'jelly') {
+        const objType = currentConfig.objective.type;
+        if (objType === 'jelly') {
           remaining = countJelly(board);
-        } else if (currentConfig.objective.type === 'frosting') {
+        } else if (objType === 'frosting') {
           remaining = countFrosting(board);
-        } else if (currentConfig.objective.type === 'collect') {
+        } else if (objType === 'licorice') {
+          remaining = countLicorice(board);
+        } else if (objType === 'collect' || objType === 'striped' || objType === 'special') {
           remaining = Math.max(0, currentConfig.objective.target - collectedObjective);
         } else {
           remaining = Math.max(0, currentConfig.objective.target - score);
@@ -486,6 +827,8 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
           levelNumber: currentConfig.levelNumber,
           levelName: currentConfig.name,
           shapeName: currentConfig.shapeName,
+          difficulty: currentConfig.difficulty,
+          paletteName: currentConfig.boardPalette.name,
           movesLeft,
           score,
           starThresholds: currentConfig.starThresholds,
@@ -646,6 +989,7 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
         let playedBlast = false;
         let playedBomb = false;
         let playedCrunch = false;
+        let playedJelly = false;
 
         for (const ev of events) {
           const [wx, wy] = cellToWorld(ev.row, ev.col);
@@ -667,6 +1011,10 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
             }
           } else if (ev.type === 'jelly-clear') {
             spawnParticles(wx, wy, 0.1, '#7dd3fc', 8, 0.9);
+            if (!playedJelly) {
+              soundEngine.playJellyClear();
+              playedJelly = true;
+            }
           } else if (ev.type === 'laser-h') {
             spawnLaserBeam(wx, wy, true, '#ff4da6', 1.0);
             spawnShockwave(wx, wy, '#ff7ac6', 2.4);
@@ -742,6 +1090,56 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
         }
       };
 
+      const applyBoardGlassMaterials = () => {
+        const pal = currentConfig.boardPalette;
+        const baseA = new THREE.Color(pal.tileAHex);
+        const baseB = new THREE.Color(pal.tileBHex);
+        const palBezel = new THREE.Color(pal.bezelHex);
+        const palEmissive = new THREE.Color(pal.tileEmissive);
+        const palAccent = new THREE.Color(pal.accentHex);
+
+        tileInstMat.emissive.copy(palEmissive);
+        tileInstMat.emissiveIntensity = 0.28;
+        tileInstMat.needsUpdate = true;
+
+        // Update instanced checkerboard jewel colors if tiles are already built
+        if (tileInstMesh) {
+          let idx = 0;
+          const tmpColor = new THREE.Color();
+          for (let r = 0; r < currentConfig.rows; r++) {
+            for (let c = 0; c < currentConfig.cols; c++) {
+              if (!board[r]?.[c]?.active) continue;
+              const colorSlot = (r + c + currentConfig.levelNumber) % 6;
+              const isEven = colorSlot % 2 === 0;
+              tmpColor.copy(isEven ? baseA : baseB);
+              if (colorSlot % 3 === 1) {
+                tmpColor.lerp(palAccent, 0.14);
+              }
+              tileInstMesh.setColorAt(idx, tmpColor);
+              idx++;
+            }
+          }
+          if (tileInstMesh.instanceColor) tileInstMesh.instanceColor.needsUpdate = true;
+        }
+
+        // Crisp luminous jewel-tinted cell borders framing every tile sharply (never flat chalky white!)
+        glassFrostBackMat.color.copy(palBezel).lerp(new THREE.Color('#ffffff'), 0.24);
+        glassFrostBackMat.emissive.set(pal.bezelEmissive);
+        glassFrostBackMat.emissiveIntensity = 0.42;
+        glassFrostBackMat.needsUpdate = true;
+
+        // Sculpted glossy colourful outer board bezel
+        frameBezelMat.color.set(pal.bezelHex);
+        frameBezelMat.emissive.set(pal.bezelEmissive);
+        frameBezelMat.needsUpdate = true;
+
+        // Pearl-tinted luminous outer candy trim lip
+        trimMat.color.set(pal.trimHex);
+        trimMat.emissive.set(pal.bezelEmissive);
+        trimMat.emissiveIntensity = 0.48;
+        trimMat.needsUpdate = true;
+      };
+
       const rebuildBoardVisuals = () => {
         clearGroupChildren(frameGroup);
         clearGroupChildren(jellyGroup);
@@ -753,36 +1151,97 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
         frostingMeshes.clear();
         licoriceMeshes.clear();
         proxyMeshes.length = 0;
+        cornerGems.length = 0;
+        tileInstMesh = null;
 
         const rows = currentConfig.rows;
         const cols = currentConfig.cols;
 
+        const activeCoords: [number, number][] = [];
         for (let r = 0; r < rows; r++) {
           for (let c = 0; c < cols; c++) {
-            const cell = board[r][c];
-            if (!cell.active) continue;
-            const [wx, wy] = cellToWorld(r, c);
-
-            // Outer glowing icy-blue bezel behind each active tile
-            const bezel = new THREE.Mesh(bezelBoxGeo, frameBezelMat);
-            bezel.position.set(wx, wy, -0.26);
-            frameGroup.add(bezel);
-
-            // Inner frosted board tile
-            const tile = new THREE.Mesh(tileBoxGeo, (r + c) % 2 === 0 ? tileMatA : tileMatB);
-            tile.position.set(wx, wy, -0.14);
-            tile.receiveShadow = !isSoftwareGl;
-            frameGroup.add(tile);
-
-            // Invisible raycast proxy box
-            const proxy = new THREE.Mesh(proxyGeo, proxyMat);
-            proxy.position.set(wx, wy, 0.16);
-            proxy.userData = { row: r, col: c };
-            proxyLayer.add(proxy);
-            proxyMeshes.push(proxy);
+            if (board[r][c].active) activeCoords.push([r, c]);
           }
         }
+        const cellCount = activeCoords.length;
 
+        // 4 GPU-instanced static board layers = 4 draw calls total instead of ~280!
+        const trimInst = new THREE.InstancedMesh(trimBoxGeo, trimMat, cellCount);
+        const bezelInst = new THREE.InstancedMesh(bezelBoxGeo, frameBezelMat, cellCount);
+        const borderInst = new THREE.InstancedMesh(glassPaneGeo, glassFrostBackMat, cellCount);
+        const tilesInst = new THREE.InstancedMesh(tileBoxGeo, tileInstMat, cellCount);
+        tilesInst.receiveShadow = enableShadows;
+        tileInstMesh = tilesInst;
+
+        const isActiveAt = (rr: number, cc: number) =>
+          rr >= 0 && rr < rows && cc >= 0 && cc < cols && board[rr][cc].active;
+
+        let gemCounter = 0;
+        _dummy.rotation.set(0, 0, 0);
+        _dummy.scale.setScalar(1);
+
+        for (let i = 0; i < cellCount; i++) {
+          const [r, c] = activeCoords[i];
+          const [wx, wy] = cellToWorld(r, c);
+
+          _dummy.position.set(wx, wy, -0.37);
+          _dummy.updateMatrix();
+          trimInst.setMatrixAt(i, _dummy.matrix);
+
+          _dummy.position.set(wx, wy, -0.28);
+          _dummy.updateMatrix();
+          bezelInst.setMatrixAt(i, _dummy.matrix);
+
+          _dummy.position.set(wx, wy, -0.155);
+          _dummy.updateMatrix();
+          borderInst.setMatrixAt(i, _dummy.matrix);
+
+          _dummy.position.set(wx, wy, -0.095);
+          _dummy.updateMatrix();
+          tilesInst.setMatrixAt(i, _dummy.matrix);
+
+          // Add sparkling rainbow jewel-studs at exposed outer corners of the shaped board
+          const topEmpty = !isActiveAt(r - 1, c);
+          const botEmpty = !isActiveAt(r + 1, c);
+          const leftEmpty = !isActiveAt(r, c - 1);
+          const rightEmpty = !isActiveAt(r, c + 1);
+
+          const cornerOffsets: [boolean, number, number][] = [
+            [topEmpty && leftEmpty, -0.52, 0.52],
+            [topEmpty && rightEmpty, 0.52, 0.52],
+            [botEmpty && leftEmpty, -0.52, -0.52],
+            [botEmpty && rightEmpty, 0.52, -0.52],
+          ];
+          for (const [show, ox, oy] of cornerOffsets) {
+            if (show) {
+              const gem = new THREE.Mesh(cornerGemGeo, gemMats[gemCounter % gemMats.length]);
+              gemCounter++;
+              gem.position.set(wx + ox, wy + oy, -0.13);
+              frameGroup.add(gem);
+              cornerGems.push(gem);
+            }
+          }
+
+          // Invisible raycast proxy box
+          const proxy = new THREE.Mesh(proxyGeo, proxyMat);
+          proxy.position.set(wx, wy, 0.16);
+          proxy.userData = { row: r, col: c };
+          proxyLayer.add(proxy);
+          proxyMeshes.push(proxy);
+        }
+
+        trimInst.instanceMatrix.needsUpdate = true;
+        bezelInst.instanceMatrix.needsUpdate = true;
+        borderInst.instanceMatrix.needsUpdate = true;
+        tilesInst.instanceMatrix.needsUpdate = true;
+        trimInst.computeBoundingSphere();
+        bezelInst.computeBoundingSphere();
+        borderInst.computeBoundingSphere();
+        tilesInst.computeBoundingSphere();
+        frameGroup.add(trimInst, bezelInst, borderInst, tilesInst);
+
+        // Apply the level's signature colourful jewel palette to the instanced tiles & bezel!
+        applyBoardGlassMaterials();
         syncDynamicCellVisuals(true);
       };
 
@@ -857,9 +1316,10 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
                   candyLayer.remove(vis.group);
                 }
                 const group = candyPool.createCandyGroup(cell.candy.color, cell.candy.special);
-                const startY = initialDrop ? wy + 3.2 + (rows - r) * 0.45 : wy;
+                const startY = initialDrop ? wy + 2.8 + (rows - r) * 0.36 : wy;
                 group.position.set(wx, startY, 0.24);
                 candyLayer.add(group);
+                const spinAura = group.children.find((ch) => ch.userData.spinAura) || null;
                 vis = {
                   id: cell.candy.id,
                   group,
@@ -870,9 +1330,13 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
                   targetX: wx,
                   targetY: wy,
                   targetZ: 0.24,
-                  squash: initialDrop ? 0.22 : 0,
+                  dragX: 0,
+                  dragY: 0,
+                  squash: initialDrop ? 0.2 : 0,
                   popScale: 1,
+                  popPhase: 0,
                   isDying: false,
+                  spinAura,
                 };
                 candyVisuals.set(cell.candy.id, vis);
               } else {
@@ -881,6 +1345,8 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
                 vis.targetX = wx;
                 vis.targetY = wy;
                 vis.targetZ = 0.24;
+                vis.dragX = 0;
+                vis.dragY = 0;
                 vis.isDying = false;
               }
             }
@@ -888,9 +1354,11 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
         }
 
         // Remove visuals for candies cleared from board
-        for (const [id, vis] of candyVisuals.entries()) {
-          if (!seenIds.has(id)) {
+        for (const [, vis] of candyVisuals.entries()) {
+          if (!seenIds.has(vis.id)) {
             vis.isDying = true;
+            vis.dragX = 0;
+            vis.dragY = 0;
           }
         }
       };
@@ -900,11 +1368,25 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
           window.setTimeout(() => resolve(), ms);
         });
 
+      const applyResolutionToObjective = (res: ResolutionResult) => {
+        const obj = currentConfig.objective;
+        if (obj.type === 'collect' && obj.candyColor) {
+          collectedObjective += res.collectedColors[obj.candyColor] || 0;
+        } else if (obj.type === 'striped') {
+          collectedObjective += res.stripedTriggered;
+        } else if (obj.type === 'special') {
+          collectedObjective += res.specialsTriggered;
+        }
+      };
+
       const checkObjectiveCompleted = (): boolean => {
-        if (currentConfig.objective.type === 'jelly') return countJelly(board) === 0;
-        if (currentConfig.objective.type === 'frosting') return countFrosting(board) === 0;
-        if (currentConfig.objective.type === 'collect')
+        const objType = currentConfig.objective.type;
+        if (objType === 'jelly') return countJelly(board) === 0;
+        if (objType === 'frosting') return countFrosting(board) === 0;
+        if (objType === 'licorice') return countLicorice(board) === 0;
+        if (objType === 'collect' || objType === 'striped' || objType === 'special') {
           return collectedObjective >= currentConfig.objective.target;
+        }
         return score >= currentConfig.objective.target;
       };
 
@@ -928,34 +1410,38 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
           localCombo++;
           comboCount = localCombo;
           const res = resolveMatchesOnBoard(board, groups, localCombo);
-          score += res.pointsEarned;
-          if (
-            currentConfig.objective.type === 'collect' &&
-            currentConfig.objective.candyColor
-          ) {
-            collectedObjective += res.collectedColors[currentConfig.objective.candyColor] || 0;
-          }
+          const earned = Math.round(res.pointsEarned * currentConfig.scoreMultiplier);
+          score += earned;
+          applyResolutionToObjective(res);
 
           soundEngine.playMatch(localCombo);
+          const createdSpecial = groups.find((g) => g.spawnSpecial !== 'none')?.spawnSpecial;
+          if (createdSpecial && createdSpecial !== 'none') {
+            soundEngine.playSpecialCreate(createdSpecial);
+          }
           triggerVfxEvents(res.vfx);
 
           if (localCombo >= 2 || res.clearedCount >= 6) {
-            const badge =
-              COMBO_CALLOUTS[Math.min(localCombo - 1, COMBO_CALLOUTS.length - 1)];
+            const tierIdx = Math.min(localCombo - 1, COMBO_CALLOUTS.length - 1);
+            const badge = COMBO_CALLOUTS[tierIdx];
+            soundEngine.playComboCallout(tierIdx);
             propsRef.current.onCallout(
               badge.text,
-              localCombo >= 2 ? `${localCombo}x Cascade · +${res.pointsEarned}` : `+${res.pointsEarned}`,
+              localCombo >= 2 ? `${localCombo}x Cascade · +${earned}` : `+${earned}`,
               badge.color
             );
           }
 
           syncDynamicCellVisuals(false);
           emitHud();
-          await sleep(220);
+          await sleep(155);
           if (destroyed) return;
 
           // Gravity & Refill
           const moves = applyGravityAndRefill(board, currentConfig.colorsCount);
+          if (moves.length > 0) {
+            soundEngine.playDrop(moves.length);
+          }
           // Place freshly spawned candies above the top of the board before syncing targets
           for (const mv of moves) {
             if (mv.isNew) {
@@ -964,8 +1450,9 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
                 const [sx, sy] = cellToWorld(mv.fromRow, mv.fromCol);
                 const [tx, ty] = cellToWorld(mv.toRow, mv.toCol);
                 const group = candyPool.createCandyGroup(cell.candy.color, cell.candy.special);
-                group.position.set(sx, sy + 0.8, 0.24);
+                group.position.set(sx, sy + 0.65, 0.24);
                 candyLayer.add(group);
+                const spinAura = group.children.find((ch) => ch.userData.spinAura) || null;
                 candyVisuals.set(cell.candy.id, {
                   id: cell.candy.id,
                   group,
@@ -976,29 +1463,33 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
                   targetX: tx,
                   targetY: ty,
                   targetZ: 0.24,
-                  squash: 0.24,
+                  dragX: 0,
+                  dragY: 0,
+                  squash: 0.22,
                   popScale: 1,
+                  popPhase: 0,
                   isDying: false,
+                  spinAura,
                 });
               }
             } else {
               const vis = candyVisuals.get(mv.candyId);
-              if (vis) vis.squash = 0.22;
+              if (vis) vis.squash = 0.2;
             }
           }
 
           syncDynamicCellVisuals(false);
-          await sleep(280);
+          await sleep(205);
         }
 
         // Check for deadlock and auto-shuffle if still playing
         if (!destroyed && gameStatus === 'playing' && !checkObjectiveCompleted() && movesLeft > 0) {
           if (findValidMoves(board).length === 0) {
             propsRef.current.onCallout('No Moves!', 'Auto Shuffling Board', '#38bdf8');
-            await sleep(400);
+            await sleep(320);
             shuffleBoardInPlace(board, currentConfig.colorsCount);
             syncDynamicCellVisuals(false);
-            await sleep(320);
+            await sleep(260);
           }
         }
       };
@@ -1063,17 +1554,21 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
         const [bx, by] = cellToWorld(b.row, b.col);
 
         if (visA) {
+          visA.dragX = 0;
+          visA.dragY = 0;
           visA.targetX = bx;
           visA.targetY = by;
-          visA.targetZ = 0.52;
+          visA.targetZ = 0.5;
         }
         if (visB) {
+          visB.dragX = 0;
+          visB.dragY = 0;
           visB.targetX = ax;
           visB.targetY = ay;
           visB.targetZ = 0.08;
         }
 
-        await sleep(185);
+        await sleep(140);
         if (destroyed) return;
 
         // Swap in board data
@@ -1100,9 +1595,16 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
             visB.targetY = by;
             visB.targetZ = 0.24;
           }
-          await sleep(190);
+          await sleep(140);
           isAnimating = false;
           emitHud();
+          if (queuedSwap) {
+            const next = queuedSwap;
+            queuedSwap = null;
+            if (canSwapCells(board, next[0], next[1])) {
+              void performSwap(next[0], next[1]);
+            }
+          }
           return;
         }
 
@@ -1116,17 +1618,12 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
           comboCount = 1;
           const res = executeSpecialCombo(board, a, b, 2);
           score += res.pointsEarned;
-          if (
-            currentConfig.objective.type === 'collect' &&
-            currentConfig.objective.candyColor
-          ) {
-            collectedObjective += res.collectedColors[currentConfig.objective.candyColor] || 0;
-          }
+          applyResolutionToObjective(res);
           triggerVfxEvents(res.vfx);
           propsRef.current.onCallout('Sugar Blast!', `+${res.pointsEarned}`, '#ff4da6');
           syncDynamicCellVisuals(false);
           emitHud();
-          await sleep(270);
+          await sleep(215);
 
           const moves = applyGravityAndRefill(board, currentConfig.colorsCount);
           for (const mv of moves) {
@@ -1136,8 +1633,9 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
                 const [sx, sy] = cellToWorld(mv.fromRow, mv.fromCol);
                 const [tx, ty] = cellToWorld(mv.toRow, mv.toCol);
                 const group = candyPool.createCandyGroup(cell.candy.color, cell.candy.special);
-                group.position.set(sx, sy + 0.8, 0.24);
+                group.position.set(sx, sy + 0.65, 0.24);
                 candyLayer.add(group);
+                const spinAura = group.children.find((ch) => ch.userData.spinAura) || null;
                 candyVisuals.set(cell.candy.id, {
                   id: cell.candy.id,
                   group,
@@ -1148,15 +1646,19 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
                   targetX: tx,
                   targetY: ty,
                   targetZ: 0.24,
-                  squash: 0.24,
+                  dragX: 0,
+                  dragY: 0,
+                  squash: 0.22,
                   popScale: 1,
+                  popPhase: 0,
                   isDying: false,
+                  spinAura,
                 });
               }
             }
           }
           syncDynamicCellVisuals(false);
-          await sleep(280);
+          await sleep(210);
           await runCascadeLoop();
         } else if (matches.length > 0) {
           await runCascadeLoop([a, b]);
@@ -1168,6 +1670,15 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
         isAnimating = false;
         emitHud();
         await finishTurnCheck();
+
+        // Execute any buffered swipe immediately so fast play feels silky-smooth
+        if (!destroyed && gameStatus === 'playing' && !isAnimating && queuedSwap) {
+          const next = queuedSwap;
+          queuedSwap = null;
+          if (canSwapCells(board, next[0], next[1])) {
+            void performSwap(next[0], next[1]);
+          }
+        }
       };
 
       const performHammer = async (coord: BoardCoord) => {
@@ -1176,6 +1687,7 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
         if (!cell.active || (!cell.candy && cell.frosting === 0 && !cell.licorice)) return;
 
         isAnimating = true;
+        queuedSwap = null;
         selectedCoord = null;
         selectRing.visible = false;
         hintPair = null;
@@ -1186,17 +1698,12 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
         soundEngine.playBlast();
         const res = applyHammerAt(board, coord);
         score += res.pointsEarned;
-        if (
-          currentConfig.objective.type === 'collect' &&
-          currentConfig.objective.candyColor
-        ) {
-          collectedObjective += res.collectedColors[currentConfig.objective.candyColor] || 0;
-        }
+        applyResolutionToObjective(res);
         triggerVfxEvents(res.vfx);
         propsRef.current.onCallout('Smash!', `+${res.pointsEarned}`, '#ffb830');
         syncDynamicCellVisuals(false);
         emitHud();
-        await sleep(240);
+        await sleep(190);
 
         const moves = applyGravityAndRefill(board, currentConfig.colorsCount);
         for (const mv of moves) {
@@ -1206,8 +1713,9 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
               const [sx, sy] = cellToWorld(mv.fromRow, mv.fromCol);
               const [tx, ty] = cellToWorld(mv.toRow, mv.toCol);
               const group = candyPool.createCandyGroup(c.candy.color, c.candy.special);
-              group.position.set(sx, sy + 0.8, 0.24);
+              group.position.set(sx, sy + 0.65, 0.24);
               candyLayer.add(group);
+              const spinAura = group.children.find((ch) => ch.userData.spinAura) || null;
               candyVisuals.set(c.candy.id, {
                 id: c.candy.id,
                 group,
@@ -1218,15 +1726,19 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
                 targetX: tx,
                 targetY: ty,
                 targetZ: 0.24,
-                squash: 0.24,
+                dragX: 0,
+                dragY: 0,
+                squash: 0.22,
                 popScale: 1,
+                popPhase: 0,
                 isDying: false,
+                spinAura,
               });
             }
           }
         }
         syncDynamicCellVisuals(false);
-        await sleep(260);
+        await sleep(200);
         await runCascadeLoop();
 
         isAnimating = false;
@@ -1234,6 +1746,7 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
         await finishTurnCheck();
       };
 
+      let hasInitializedCamera = false;
       const loadLevel = (cfg: LevelConfig) => {
         currentConfig = cfg;
         board = createInitialBoard(cfg);
@@ -1243,13 +1756,15 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
         comboCount = 0;
         gameStatus = 'playing';
         isAnimating = false;
+        queuedSwap = null;
         selectedCoord = null;
         selectRing.visible = false;
         hintPair = null;
         idleSeconds = 0;
 
         rebuildBoardVisuals();
-        setCameraPreset(propsRef.current.boardAngle);
+        setCameraPreset(propsRef.current.boardAngle, !hasInitializedCamera);
+        hasInitializedCamera = true;
         emitHud();
       };
 
@@ -1283,11 +1798,26 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
         emitHud();
       };
 
+      const addExtraMoves = (count: number) => {
+        if (destroyed || count <= 0) return;
+        movesLeft += count;
+        gameStatus = 'playing';
+        isAnimating = false;
+        queuedSwap = null;
+        idleSeconds = 0;
+        soundEngine.playVictory();
+        propsRef.current.onCallout(`+${count} Moves!`, 'Keep Crushing!', '#4ade80');
+        emitHud();
+      };
+
       controllerRef.current = {
         loadLevel,
         setCameraPreset,
+        setSceneTheme: applySceneTheme,
+        refreshBoardStyle: applyBoardGlassMaterials,
         triggerHint,
         triggerShuffle,
+        addExtraMoves,
         syncBoosterHighlight: (b) => {
           hoverTileMat.color.set(b === 'hammer' ? 0xff4d6d : b === 'swap' ? 0x38bdf8 : 0xffffff);
         },
@@ -1296,17 +1826,31 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
       // Initialize Level 1 immediately
       loadLevel(propsRef.current.levelConfig);
 
-      // --- Pointer Interaction (Raycasting + 3D Plane Swipe works at EVERY Board Angle!) ---
+      // --- Pointer Interaction (Zero-Layout-Thrash Raycasting + Instant Tactile Swipe + Input Buffer) ---
       const raycaster = new THREE.Raycaster();
       let dragStartCoord: BoardCoord | null = null;
+      let dragStartCandyId: number | null = null;
       let dragStartPlanePos = new THREE.Vector3();
       let pointerIsDown = false;
       let lastHoverRaycast = 0;
+      let cachedCanvasRect = renderer.domElement.getBoundingClientRect();
+
+      const clearDragOffset = () => {
+        if (dragStartCandyId !== null) {
+          const vis = candyVisuals.get(dragStartCandyId);
+          if (vis) {
+            vis.dragX = 0;
+            vis.dragY = 0;
+          }
+          dragStartCandyId = null;
+        }
+      };
 
       const updateNdc = (clientX: number, clientY: number) => {
-        const rect = renderer.domElement.getBoundingClientRect();
-        _ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
-        _ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+        const w = cachedCanvasRect.width || 1;
+        const h = cachedCanvasRect.height || 1;
+        _ndc.x = ((clientX - cachedCanvasRect.left) / w) * 2 - 1;
+        _ndc.y = -((clientY - cachedCanvasRect.top) / h) * 2 + 1;
       };
 
       const raycastBoardCell = (clientX: number, clientY: number): BoardCoord | null => {
@@ -1322,41 +1866,45 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
 
       const onPointerDown = (e: PointerEvent) => {
         if (e.button === 2) {
-          // Right-click enables temporary orbit even outside Free 3D mode
           controls.enabled = true;
           return;
         }
-        if (gameStatus !== 'playing' || isAnimating) return;
+        if (gameStatus !== 'playing') return;
 
+        cachedCanvasRect = renderer.domElement.getBoundingClientRect();
         const cellCoord = raycastBoardCell(e.clientX, e.clientY);
         if (!cellCoord) {
-          // Clicked outside board: allow orbiting if in orbit mode, clear selection
           selectedCoord = null;
           selectRing.visible = false;
           if (isOrbitMode) controls.enabled = true;
           return;
         }
 
-        // Clicked a board tile: disable orbit controls temporarily so swipe swaps cleanly
         controls.enabled = false;
         idleSeconds = 0;
 
         if (propsRef.current.activeBooster === 'hammer') {
-          performHammer(cellCoord);
+          if (!isAnimating) performHammer(cellCoord);
           return;
         }
 
         const cell = board[cellCoord.row][cellCoord.col];
         if (!cell.candy || cell.licorice || cell.frosting > 0) {
-          soundEngine.playInvalidSwap();
+          if (!isAnimating) soundEngine.playInvalidSwap();
           return;
         }
 
         pointerIsDown = true;
         dragStartCoord = cellCoord;
+        dragStartCandyId = cell.candy.id;
         updateNdc(e.clientX, e.clientY);
         raycaster.setFromCamera(_ndc, camera);
         raycaster.ray.intersectPlane(_boardPlane, dragStartPlanePos);
+
+        if (isAnimating) {
+          // Allow swipes started near the end of a cascade to buffer cleanly!
+          return;
+        }
 
         // Click-to-select & click-adjacent-to-swap support
         if (selectedCoord) {
@@ -1369,6 +1917,7 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
             const first = selectedCoord;
             pointerIsDown = false;
             dragStartCoord = null;
+            clearDragOffset();
             performSwap(first, cellCoord);
             return;
           }
@@ -1382,15 +1931,14 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
       };
 
       const onPointerMove = (e: PointerEvent) => {
-        const now = performance.now();
-
-        if (pointerIsDown && dragStartCoord && !isAnimating && gameStatus === 'playing') {
+        if (pointerIsDown && dragStartCoord && gameStatus === 'playing') {
           updateNdc(e.clientX, e.clientY);
           raycaster.setFromCamera(_ndc, camera);
           if (raycaster.ray.intersectPlane(_boardPlane, _rayHit)) {
             const dx = _rayHit.x - dragStartPlanePos.x;
             const dy = _rayHit.y - dragStartPlanePos.y;
-            const threshold = 0.36;
+            const threshold = 0.24;
+
             if (Math.abs(dx) > threshold || Math.abs(dy) > threshold) {
               let targetRow = dragStartCoord.row;
               let targetCol = dragStartCoord.col;
@@ -1403,16 +1951,32 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
               const start = dragStartCoord;
               pointerIsDown = false;
               dragStartCoord = null;
-              if (canSwapCells(board, start, { row: targetRow, col: targetCol })) {
-                performSwap(start, { row: targetRow, col: targetCol });
+              clearDragOffset();
+
+              const dest = { row: targetRow, col: targetCol };
+              if (isAnimating) {
+                queuedSwap = [start, dest];
+              } else if (canSwapCells(board, start, dest)) {
+                performSwap(start, dest);
+              }
+            } else if (!isAnimating && dragStartCandyId !== null) {
+              // Subtle live elastic nudge toward the player's finger before swap triggers
+              const vis = candyVisuals.get(dragStartCandyId);
+              if (vis) {
+                vis.dragX = THREE.MathUtils.clamp(dx * 0.55, -0.16, 0.16);
+                vis.dragY = THREE.MathUtils.clamp(dy * 0.55, -0.16, 0.16);
               }
             }
           }
           return;
         }
 
-        // Throttled hover highlight
-        if (now - lastHoverRaycast < 45) return;
+        // Skip hover raycast completely on touch devices to save CPU/battery
+        if (e.pointerType === 'touch') return;
+
+        // Throttled hover highlight for mouse users
+        const now = performance.now();
+        if (now - lastHoverRaycast < 55) return;
         lastHoverRaycast = now;
         if (gameStatus !== 'playing' || isAnimating) {
           hoverRing.visible = false;
@@ -1434,28 +1998,38 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
       const onPointerUp = () => {
         pointerIsDown = false;
         dragStartCoord = null;
+        clearDragOffset();
         controls.enabled = isOrbitMode;
       };
 
       const onContextMenu = (e: MouseEvent) => e.preventDefault();
 
       renderer.domElement.addEventListener('pointerdown', onPointerDown);
-      window.addEventListener('pointermove', onPointerMove);
-      window.addEventListener('pointerup', onPointerUp);
+      window.addEventListener('pointermove', onPointerMove, { passive: true });
+      window.addEventListener('pointerup', onPointerUp, { passive: true });
+      window.addEventListener('pointercancel', onPointerUp, { passive: true });
       renderer.domElement.addEventListener('contextmenu', onContextMenu);
 
-      // Resize observer
+      // Resize observer (handles mobile orientation changes & viewport chrome resizing)
       const onResize = () => {
         const w = container.clientWidth || window.innerWidth;
         const h = container.clientHeight || window.innerHeight;
+        if (w <= 0 || h <= 0) return;
         camera.aspect = w / h;
         camera.updateProjectionMatrix();
         renderer.setSize(w, h);
+        cachedCanvasRect = renderer.domElement.getBoundingClientRect();
         if (!isOrbitMode) {
-          setCameraPreset(propsRef.current.boardAngle);
+          setCameraPreset(propsRef.current.boardAngle, true);
         }
       };
       window.addEventListener('resize', onResize);
+      window.addEventListener('orientationchange', onResize);
+      let resizeObserver: ResizeObserver | null = null;
+      if (typeof ResizeObserver !== 'undefined') {
+        resizeObserver = new ResizeObserver(() => onResize());
+        resizeObserver.observe(container);
+      }
 
       // Pre-warm shaders on hardware GPUs
       if (!isSoftwareGl) {
@@ -1492,7 +2066,7 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
 
       const tick = () => {
         if (destroyed) return;
-        const delta = Math.min(clock.getDelta(), 0.08);
+        const delta = Math.min(clock.getDelta(), 0.05);
         const elapsed = clock.getElapsedTime();
 
         // 1. Idle hint timer (auto-highlights a valid move after 5.5s)
@@ -1506,13 +2080,13 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
 
         // 2. Smoothly damp camera toward chosen Board Angle preset
         if (isTransitioningCamera) {
-          camera.position.x = THREE.MathUtils.damp(camera.position.x, desiredCamPos.x, 6.2, delta);
-          camera.position.y = THREE.MathUtils.damp(camera.position.y, desiredCamPos.y, 6.2, delta);
-          camera.position.z = THREE.MathUtils.damp(camera.position.z, desiredCamPos.z, 6.2, delta);
-          controls.target.x = THREE.MathUtils.damp(controls.target.x, desiredCamTarget.x, 6.2, delta);
-          controls.target.y = THREE.MathUtils.damp(controls.target.y, desiredCamTarget.y, 6.2, delta);
-          controls.target.z = THREE.MathUtils.damp(controls.target.z, desiredCamTarget.z, 6.2, delta);
-          camera.fov = THREE.MathUtils.damp(camera.fov, desiredFov, 6.2, delta);
+          camera.position.x = THREE.MathUtils.damp(camera.position.x, desiredCamPos.x, 7.5, delta);
+          camera.position.y = THREE.MathUtils.damp(camera.position.y, desiredCamPos.y, 7.5, delta);
+          camera.position.z = THREE.MathUtils.damp(camera.position.z, desiredCamPos.z, 7.5, delta);
+          controls.target.x = THREE.MathUtils.damp(controls.target.x, desiredCamTarget.x, 7.5, delta);
+          controls.target.y = THREE.MathUtils.damp(controls.target.y, desiredCamTarget.y, 7.5, delta);
+          controls.target.z = THREE.MathUtils.damp(controls.target.z, desiredCamTarget.z, 7.5, delta);
+          camera.fov = THREE.MathUtils.damp(camera.fov, desiredFov, 7.5, delta);
           camera.updateProjectionMatrix();
 
           if (camera.position.distanceToSquared(desiredCamPos) < 0.001) {
@@ -1522,38 +2096,49 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
 
         // Apply subtle camera shake on explosive blasts
         if (cameraShake > 0.002) {
-          cameraShake = THREE.MathUtils.damp(cameraShake, 0, 12, delta);
+          cameraShake = THREE.MathUtils.damp(cameraShake, 0, 14, delta);
           boardRoot.position.set(
             (Math.random() - 0.5) * cameraShake,
             (Math.random() - 0.5) * cameraShake,
             0
           );
-        } else {
+        } else if (boardRoot.position.x !== 0 || boardRoot.position.y !== 0) {
           boardRoot.position.set(0, 0, 0);
         }
 
-        controls.update();
+        if (isOrbitMode || isTransitioningCamera) {
+          controls.update();
+        }
 
-        // 3. Animate Candies (smooth damping + elastic landing squash + special auras + hint pulse)
+        // 3. Animate Candies (silky 60fps damping + elastic squash + juicy pop-burst + cached aura)
         for (const [id, vis] of candyVisuals.entries()) {
           if (vis.isDying) {
-            vis.popScale = THREE.MathUtils.damp(vis.popScale, 0, 18, delta);
-            vis.group.scale.setScalar(Math.max(0.001, vis.popScale));
-            vis.group.rotation.z += delta * 10;
-            if (vis.popScale < 0.04) {
-              candyLayer.remove(vis.group);
-              candyVisuals.delete(id);
+            vis.popPhase += delta * 7.5;
+            if (vis.popPhase < 0.28) {
+              // Quick juicy pop-swell before vanishing
+              const swell = 1 + Math.sin((vis.popPhase / 0.28) * Math.PI * 0.5) * 0.22;
+              vis.group.scale.setScalar(swell);
+            } else {
+              vis.popScale = THREE.MathUtils.damp(vis.popScale, 0, 24, delta);
+              vis.group.scale.setScalar(Math.max(0.001, vis.popScale));
+              vis.group.rotation.z += delta * 11;
+              if (vis.popScale < 0.05) {
+                candyLayer.remove(vis.group);
+                candyVisuals.delete(id);
+              }
             }
             continue;
           }
 
-          vis.group.position.x = THREE.MathUtils.damp(vis.group.position.x, vis.targetX, 14, delta);
-          vis.group.position.y = THREE.MathUtils.damp(vis.group.position.y, vis.targetY, 13, delta);
-          vis.group.position.z = THREE.MathUtils.damp(vis.group.position.z, vis.targetZ, 14, delta);
+          const goalX = vis.targetX + vis.dragX;
+          const goalY = vis.targetY + vis.dragY;
+          vis.group.position.x = THREE.MathUtils.damp(vis.group.position.x, goalX, 20, delta);
+          vis.group.position.y = THREE.MathUtils.damp(vis.group.position.y, goalY, 18, delta);
+          vis.group.position.z = THREE.MathUtils.damp(vis.group.position.z, vis.targetZ, 20, delta);
 
           // Squash & stretch recovery when landing
-          if (Math.abs(vis.group.position.y - vis.targetY) < 0.06 && vis.squash > 0.004) {
-            vis.squash = THREE.MathUtils.damp(vis.squash, 0, 11, delta);
+          if (Math.abs(vis.group.position.y - goalY) < 0.08 && vis.squash > 0.004) {
+            vis.squash = THREE.MathUtils.damp(vis.squash, 0, 14, delta);
           }
 
           const isSelected =
@@ -1572,8 +2157,8 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
             baseScale = 1.02 + Math.sin(elapsed * 4.5 + vis.id) * 0.035;
           }
 
-          const sx = baseScale * (1 + vis.squash * 0.65);
-          const sy = baseScale * (1 - vis.squash * 0.55);
+          const sx = baseScale * (1 + vis.squash * 0.6);
+          const sy = baseScale * (1 - vis.squash * 0.5);
           vis.group.scale.set(sx, sy, baseScale);
 
           // Subtle glossy 3D idle sway & spin on color bombs / auras
@@ -1581,16 +2166,14 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
             vis.group.rotation.y = elapsed * 1.1 + vis.id;
             vis.group.rotation.x = Math.sin(elapsed * 1.5 + vis.id) * 0.25;
           } else {
-            vis.group.rotation.y = Math.sin(elapsed * 1.6 + vis.row * 0.5 + vis.col * 0.4) * 0.14;
-            vis.group.rotation.x = Math.cos(elapsed * 1.3 + vis.col * 0.6) * 0.08;
+            vis.group.rotation.y = Math.sin(elapsed * 1.6 + vis.row * 0.5 + vis.col * 0.4) * 0.12;
+            vis.group.rotation.x = Math.cos(elapsed * 1.3 + vis.col * 0.6) * 0.07;
           }
 
-          // Spin special aura rings
-          for (const child of vis.group.children) {
-            if (child.userData.spinAura) {
-              child.rotation.z = elapsed * 2.4;
-              child.rotation.x = Math.sin(elapsed * 2.0) * 0.5;
-            }
+          // Spin cached special aura ring directly (zero children loop!)
+          if (vis.spinAura) {
+            vis.spinAura.rotation.z = elapsed * 2.4;
+            vis.spinAura.rotation.x = Math.sin(elapsed * 2.0) * 0.5;
           }
         }
 
@@ -1663,8 +2246,23 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
           if (particleInst.instanceColor) particleInst.instanceColor.needsUpdate = true;
         }
 
-        // 6. Animate Candy Factory Sparkles
-        factory.update(elapsed);
+        // 6. Animate Candy Factory Sparkles & Board Rim/Gem Shimmer
+        if (factory.group.visible) {
+          factory.update(elapsed);
+        }
+        const rimPulse =
+          currentConfig.difficulty === 'super-hard'
+            ? 0.92 + Math.sin(elapsed * 4.5) * 0.25
+            : currentConfig.difficulty === 'hard'
+              ? 0.85 + Math.sin(elapsed * 3.0) * 0.16
+              : 0.72 + Math.sin(elapsed * 1.8) * 0.1;
+        frameBezelMat.emissiveIntensity = rimPulse;
+
+        for (let i = 0; i < cornerGems.length; i++) {
+          const obj = cornerGems[i];
+          obj.rotation.z = elapsed * 1.4;
+          obj.rotation.x = elapsed * 0.9;
+        }
 
         // Render frame
         renderer.render(scene, camera);
@@ -1683,8 +2281,11 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
         cancelAnimationFrame(frameId);
         clearTimeout(frameId);
         window.removeEventListener('resize', onResize);
+        window.removeEventListener('orientationchange', onResize);
+        resizeObserver?.disconnect();
         window.removeEventListener('pointermove', onPointerMove);
         window.removeEventListener('pointerup', onPointerUp);
+        window.removeEventListener('pointercancel', onPointerUp);
         renderer.domElement.removeEventListener('pointerdown', onPointerDown);
         renderer.domElement.removeEventListener('contextmenu', onContextMenu);
         renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
@@ -1693,17 +2294,25 @@ export const CandyBoard3D = React.forwardRef<CandyBoard3DHandle, CandyBoard3DPro
         controls.dispose();
         candyPool.dispose();
         factory.dispose();
+        meadowGeos.forEach((g) => g.dispose());
+        meadowMats.forEach((m) => m.dispose());
         envTexture.dispose();
 
         selectRingGeo.dispose();
         selectRingMat.dispose();
         hoverTileGeo.dispose();
         hoverTileMat.dispose();
-        tileMatA.dispose();
-        tileMatB.dispose();
+        frostedRoughTex.dispose();
+        tileInstMat.dispose();
+        glassFrostBackMat.dispose();
         frameBezelMat.dispose();
+        trimMat.dispose();
+        gemMats.forEach((m) => m.dispose());
         tileBoxGeo.dispose();
+        glassPaneGeo.dispose();
         bezelBoxGeo.dispose();
+        trimBoxGeo.dispose();
+        cornerGemGeo.dispose();
         proxyGeo.dispose();
         proxyMat.dispose();
         particleGeo.dispose();

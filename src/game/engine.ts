@@ -50,6 +50,16 @@ export function countFrosting(board: CellData[][]): number {
   return total;
 }
 
+export function countLicorice(board: CellData[][]): number {
+  let total = 0;
+  for (const row of board) {
+    for (const cell of row) {
+      if (cell.active && cell.licorice) total++;
+    }
+  }
+  return total;
+}
+
 export function createInitialBoard(config: LevelConfig): CellData[][] {
   const { rows, cols, colorsCount, activeMask, jellyMap, frostingMap, licoriceMap, starterSpecials } =
     config;
@@ -329,6 +339,9 @@ export interface ResolutionResult {
   pointsEarned: number;
   jellyCleared: number;
   frostingCleared: number;
+  licoriceCleared: number;
+  stripedTriggered: number;
+  specialsTriggered: number;
   collectedColors: Record<CandyColor, number>;
   vfx: VfxEvent[];
   spawnedSpecials: BoardCoord[];
@@ -455,11 +468,20 @@ export function executeSpecialCombo(
     }
   }
 
+  // Record swapped specials before clearing their tags so they count toward objectives
+  const initialStripedTriggered =
+    (isStriped(cA.special) ? 1 : 0) + (isStriped(cB.special) ? 1 : 0);
+  const initialSpecialsTriggered =
+    (cA.special !== 'none' ? 1 : 0) + (cB.special !== 'none' ? 1 : 0);
+
   // Clear the original swapped special tags so they don't recursively double-fire
   cA.special = 'none';
   cB.special = 'none';
 
-  return applyHitsAndChainReactions(board, toHit, new Map(), vfx, comboMultiplier, false);
+  const result = applyHitsAndChainReactions(board, toHit, new Map(), vfx, comboMultiplier, false);
+  result.stripedTriggered += initialStripedTriggered;
+  result.specialsTriggered += initialSpecialsTriggered;
+  return result;
 }
 
 export function resolveMatchesOnBoard(
@@ -517,6 +539,8 @@ function applyHitsAndChainReactions(
 
   const hitSet = new Set<string>(initialHits);
   const triggeredSpecials = new Set<string>();
+  let stripedTriggered = 0;
+  let specialsTriggered = 0;
   const queue = Array.from(initialHits);
 
   // Chain reaction BFS for special candies caught inside blasts
@@ -531,6 +555,10 @@ function applyHitsAndChainReactions(
     if (spec === 'none') continue;
     // Don't detonate a special if it's being freshly spawned at this coordinate (impossible before spawn anyway)
     triggeredSpecials.add(k);
+    specialsTriggered++;
+    if (spec === 'striped-h' || spec === 'striped-v') {
+      stripedTriggered++;
+    }
 
     if (spec === 'striped-h') {
       vfx.push({ type: 'laser-h', row: r, col: c, color: cell.candy.color });
@@ -613,6 +641,7 @@ function applyHitsAndChainReactions(
   let pointsEarned = 0;
   let jellyCleared = 0;
   let frostingCleared = 0;
+  let licoriceCleared = 0;
   const collectedColors = makeEmptyColorCounts();
   const adjacentFrostDamaged = new Set<string>();
   const spawnedSpecials: BoardCoord[] = [];
@@ -635,6 +664,7 @@ function applyHitsAndChainReactions(
     // Licorice lock absorbs the first hit and unlocks the candy
     if (cell.licorice) {
       cell.licorice = false;
+      licoriceCleared++;
       pointsEarned += 120 * comboMultiplier;
       vfx.push({ type: 'licorice-break', row: r, col: c, color: 'magenta' });
       // Also clear jelly beneath if struck by special
@@ -712,6 +742,9 @@ function applyHitsAndChainReactions(
     pointsEarned,
     jellyCleared,
     frostingCleared,
+    licoriceCleared,
+    stripedTriggered,
+    specialsTriggered,
     collectedColors,
     vfx,
     spawnedSpecials,

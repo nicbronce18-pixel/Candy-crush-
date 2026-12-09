@@ -53,7 +53,8 @@ function createStripeTexture(
 
 export function createCandyResourcePool(
   isSoftwareGl: boolean,
-  maxAnisotropy: number
+  maxAnisotropy: number,
+  enableShadows = !isSoftwareGl
 ): CandyResourcePool {
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
@@ -91,49 +92,77 @@ export function createCandyResourcePool(
   >;
 
   const vividHex: Record<CandyColor, string> = {
-    red: '#ff1838',
-    orange: '#ff7f0e',
-    yellow: '#ffd80a',
-    green: '#1cd93b',
-    blue: '#1685ff',
-    purple: '#c026ff',
+    red: '#e80029',     // deep lush cherry red
+    orange: '#ff1282',  // vibrant glossy hot pink
+    yellow: '#ffc400',  // rich golden butterscotch yellow
+    green: '#1ee008',   // juicy bright lime-emerald green
+    blue: '#0090ff',    // glossy sapphire sky blue
+    purple: '#8e14ff',  // shiny royal grape purple
+  };
+
+  const accentHex: Record<CandyColor, string> = {
+    red: '#ff2b52',
+    orange: '#ff4da6',
+    yellow: '#ffdf38',
+    green: '#42f52a',
+    blue: '#2eb8ff',
+    purple: '#b34dff',
+  };
+
+  const sheenHex: Record<CandyColor, string> = {
+    red: '#ff5e78',
+    orange: '#ff70bd',
+    yellow: '#fff066',
+    green: '#70ff5e',
+    blue: '#66d4ff',
+    purple: '#cf80ff',
   };
 
   const emissiveTints: Record<CandyColor, number> = {
-    red: 0x52020f,
-    orange: 0x541b00,
-    yellow: 0x4f3500,
-    green: 0x044010,
-    blue: 0x062566,
-    purple: 0x3b0861,
+    red: 0x8a0014,
+    orange: 0x8c0044,
+    yellow: 0x9c6000,
+    green: 0x096e00,
+    blue: 0x004499,
+    purple: 0x47008f,
   };
 
   for (const color of CANDY_COLORS) {
     const baseColor = new THREE.Color(vividHex[color]);
-    const highlightColor = baseColor.clone().lerp(new THREE.Color('#ffffff'), 0.34);
+    const richAccentColor = new THREE.Color(accentHex[color]);
+    const jellySheenColor = new THREE.Color(sheenHex[color]);
 
     candyMats[color] = trackMat(
       new THREE.MeshPhysicalMaterial({
         color: baseColor,
         emissive: emissiveTints[color],
-        emissiveIntensity: 0.55,
-        roughness: 0.1,
-        metalness: 0.03,
+        emissiveIntensity: 0.18,
+        roughness: 0.13,
+        metalness: 0.02,
         clearcoat: 1.0,
         clearcoatRoughness: 0.04,
         reflectivity: 1.0,
+        sheen: 0.45,
+        sheenRoughness: 0.34,
+        sheenColor: jellySheenColor,
+        envMapIntensity: 0.92,
       })
     );
 
     candyAccentMats[color] = trackMat(
       new THREE.MeshPhysicalMaterial({
-        color: highlightColor,
+        color: richAccentColor,
         emissive: emissiveTints[color],
-        emissiveIntensity: 0.42,
-        roughness: 0.16,
-        metalness: 0.05,
+        emissiveIntensity: 0.14,
+        roughness: 0.11,
+        metalness: 0.04,
         clearcoat: 1.0,
-        clearcoatRoughness: 0.06,
+        clearcoatRoughness: 0.03,
+        reflectivity: 1.0,
+        sheen: 0.35,
+        sheenRoughness: 0.32,
+        sheenColor: jellySheenColor,
+        envMapIntensity: 0.88,
       })
     );
 
@@ -143,24 +172,30 @@ export function createCandyResourcePool(
     stripedHMats[color] = trackMat(
       new THREE.MeshPhysicalMaterial({
         map: texH,
-        emissive: baseColor,
-        emissiveIntensity: 0.28,
-        roughness: 0.1,
-        metalness: 0.04,
+        emissive: emissiveTints[color],
+        emissiveIntensity: 0.22,
+        roughness: 0.12,
+        metalness: 0.02,
         clearcoat: 1.0,
         clearcoatRoughness: 0.04,
+        sheen: 0.3,
+        sheenColor: jellySheenColor,
+        envMapIntensity: 0.95,
       })
     );
 
     stripedVMats[color] = trackMat(
       new THREE.MeshPhysicalMaterial({
         map: texV,
-        emissive: baseColor,
-        emissiveIntensity: 0.28,
-        roughness: 0.1,
-        metalness: 0.04,
+        emissive: emissiveTints[color],
+        emissiveIntensity: 0.22,
+        roughness: 0.12,
+        metalness: 0.02,
         clearcoat: 1.0,
         clearcoatRoughness: 0.04,
+        sheen: 0.3,
+        sheenColor: jellySheenColor,
+        envMapIntensity: 0.95,
       })
     );
   }
@@ -169,15 +204,23 @@ export function createCandyResourcePool(
     new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.84,
+    })
+  );
+
+  const softGlintMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.44,
     })
   );
 
   const whiteStripeGlowMat = trackMat(
     new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
-      emissive: 0xffd0ee,
-      emissiveIntensity: 0.85,
+      emissive: 0xffd6f0,
+      emissiveIntensity: 0.62,
       roughness: 0.08,
       metalness: 0.04,
       clearcoat: 1.0,
@@ -187,12 +230,12 @@ export function createCandyResourcePool(
   const wrapperMat = trackMat(
     new THREE.MeshPhysicalMaterial({
       color: 0xffeef9,
-      emissive: 0xff6ec7,
-      emissiveIntensity: 0.45,
-      roughness: 0.1,
+      emissive: 0xff5ec4,
+      emissiveIntensity: 0.38,
+      roughness: 0.08,
       metalness: 0.08,
       transparent: true,
-      opacity: isSoftwareGl ? 0.42 : 0.48,
+      opacity: isSoftwareGl ? 0.38 : 0.44,
       depthWrite: false,
       clearcoat: 1.0,
     })
@@ -265,60 +308,61 @@ export function createCandyResourcePool(
     })
   );
 
-  // Frosted glowing icy-blue / violet jelly blocks (screenshot bottom row & objective)
+  // Frosted glowing icy-blue / royal-violet jelly blocks
   const jellyMat1 = trackMat(
     new THREE.MeshPhysicalMaterial({
-      color: 0x82ccff,
-      emissive: 0x3f88ff,
-      emissiveIntensity: 0.65,
+      color: 0x56c8ff,
+      emissive: 0x1d78f2,
+      emissiveIntensity: 0.52,
       roughness: 0.1,
       metalness: 0.04,
       clearcoat: 1.0,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.68,
     })
   );
 
   const jellyMat2 = trackMat(
     new THREE.MeshPhysicalMaterial({
-      color: 0xc26eff,
-      emissive: 0x9333ea,
-      emissiveIntensity: 0.78,
+      color: 0xb64dff,
+      emissive: 0x7e22ce,
+      emissiveIntensity: 0.65,
       roughness: 0.08,
       metalness: 0.08,
       clearcoat: 1.0,
       transparent: true,
-      opacity: 0.86,
+      opacity: 0.82,
     })
   );
 
-  // --- Plump, Cell-Filling Candy Geometries ---
+  // --- Plump, Cell-Filling Candy Geometries (balanced tessellation for buttery 60fps) ---
+  const seg = isSoftwareGl ? 12 : 16;
   // 1. Red Jelly Bean (plump curved kidney bean)
   const beanCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(-0.2, 0.23, 0),
     new THREE.Vector3(-0.07, 0.0, 0.04),
     new THREE.Vector3(0.2, -0.23, 0),
   ]);
-  const beanTubeGeo = trackGeo(new THREE.TubeGeometry(beanCurve, 18, 0.195, 14, false));
-  const beanCapGeo = trackGeo(new THREE.SphereGeometry(0.195, 14, 12));
-  const glintGeo = trackGeo(new THREE.SphereGeometry(0.065, 10, 8));
+  const beanTubeGeo = trackGeo(new THREE.TubeGeometry(beanCurve, 14, 0.195, 12, false));
+  const beanCapGeo = trackGeo(new THREE.SphereGeometry(0.195, 12, 10));
+  const glintGeo = trackGeo(new THREE.SphereGeometry(0.065, 8, 6));
 
   // 2. Orange Plump Oval Lozenge
-  const lozengeGeo = trackGeo(new THREE.SphereGeometry(0.39, 22, 18));
+  const lozengeGeo = trackGeo(new THREE.SphereGeometry(0.39, seg + 2, seg));
   lozengeGeo.scale(0.84, 1.08, 0.72);
-  const lozengeRingGeo = trackGeo(new THREE.TorusGeometry(0.3, 0.048, 10, 22));
+  const lozengeRingGeo = trackGeo(new THREE.TorusGeometry(0.3, 0.048, 8, 18));
   lozengeRingGeo.scale(0.85, 1.08, 0.68);
 
   // 3. Yellow Plump Lemon Drop (classic teardrop)
   const dropPoints: THREE.Vector2[] = [];
-  for (let i = 0; i <= 20; i++) {
-    const t = i / 20;
+  for (let i = 0; i <= 16; i++) {
+    const t = i / 16;
     const y = (t - 0.47) * 0.84;
     const r = Math.sin(t * Math.PI) * (0.42 - t * 0.16);
     dropPoints.push(new THREE.Vector2(Math.max(0.005, r), y));
   }
-  const lemonDropGeo = trackGeo(new THREE.LatheGeometry(dropPoints, 24));
-  const lemonBandGeo = trackGeo(new THREE.TorusGeometry(0.28, 0.038, 8, 20));
+  const lemonDropGeo = trackGeo(new THREE.LatheGeometry(dropPoints, 20));
+  const lemonBandGeo = trackGeo(new THREE.TorusGeometry(0.28, 0.038, 8, 18));
   lemonBandGeo.rotateX(Math.PI / 2);
 
   // 4. Green Chicle Cushion Square (big plump rounded square)
@@ -341,30 +385,30 @@ export function createCandyResourcePool(
       bevelEnabled: true,
       bevelThickness: 0.11,
       bevelSize: 0.1,
-      bevelSegments: 4,
+      bevelSegments: 2,
     })
   );
   greenPillowGeo.center();
-  const greenInsetGeo = trackGeo(new THREE.BoxGeometry(0.36, 0.36, 0.41));
+  const greenInsetGeo = trackGeo(new THREE.BoxGeometry(0.28, 0.28, 0.37));
 
   // 5. Blue Glossy Candy Sphere
-  const blueSphereGeo = trackGeo(new THREE.SphereGeometry(0.39, 24, 20));
+  const blueSphereGeo = trackGeo(new THREE.SphereGeometry(0.39, seg + 4, seg));
   blueSphereGeo.scale(1, 1, 0.86);
-  const blueEquatGeo = trackGeo(new THREE.TorusGeometry(0.37, 0.044, 10, 24));
+  const blueEquatGeo = trackGeo(new THREE.TorusGeometry(0.37, 0.044, 8, 20));
 
   // 6. Purple Grape Berry Cluster (7 plump glossy berries)
-  const berryLobeGeo = trackGeo(new THREE.SphereGeometry(0.195, 14, 12));
-  const berryCenterGeo = trackGeo(new THREE.SphereGeometry(0.205, 14, 12));
+  const berryLobeGeo = trackGeo(new THREE.SphereGeometry(0.195, 11, 9));
+  const berryCenterGeo = trackGeo(new THREE.SphereGeometry(0.205, 11, 9));
 
   // Striped ball / overlay & Color Bomb
-  const stripedOrbGeo = trackGeo(new THREE.SphereGeometry(0.39, 24, 20));
+  const stripedOrbGeo = trackGeo(new THREE.SphereGeometry(0.39, seg + 4, seg));
   stripedOrbGeo.scale(1, 1, 0.84);
-  const stripeBandGeo = trackGeo(new THREE.TorusGeometry(0.4, 0.036, 8, 24));
+  const stripeBandGeo = trackGeo(new THREE.TorusGeometry(0.4, 0.036, 8, 20));
   const wrapperBoxGeo = trackGeo(new THREE.BoxGeometry(0.82, 0.78, 0.64));
   const wrapperTwistGeo = trackGeo(new THREE.ConeGeometry(0.2, 0.25, 6));
-  const colorBombCoreGeo = trackGeo(new THREE.SphereGeometry(0.4, 24, 20));
-  const sprinkleGeo = trackGeo(new THREE.SphereGeometry(0.056, 8, 6));
-  const auraRingGeo = trackGeo(new THREE.TorusGeometry(0.44, 0.025, 8, 28));
+  const colorBombCoreGeo = trackGeo(new THREE.SphereGeometry(0.4, seg + 2, seg));
+  const sprinkleGeo = trackGeo(new THREE.SphereGeometry(0.056, 6, 5));
+  const auraRingGeo = trackGeo(new THREE.TorusGeometry(0.44, 0.025, 6, 22));
 
   // Frosting Square Tray + Cupcake Swirl
   const frostTrayShape = new THREE.Shape();
@@ -446,44 +490,60 @@ export function createCandyResourcePool(
       const capB = new THREE.Mesh(beanCapGeo, mat);
       capB.position.set(0.2, -0.23, 0);
       const glint = new THREE.Mesh(glintGeo, specularGlintMat);
-      glint.position.set(-0.14, 0.2, 0.18);
-      glint.scale.set(0.7, 1.4, 0.25);
-      body.add(tube, capA, capB, glint);
+      glint.position.set(-0.14, 0.2, 0.19);
+      glint.scale.set(0.75, 1.55, 0.22);
+      const glint2 = new THREE.Mesh(glintGeo, softGlintMat);
+      glint2.position.set(0.14, -0.18, 0.19);
+      glint2.scale.set(0.45, 0.55, 0.2);
+      body.add(tube, capA, capB, glint, glint2);
     } else if (color === 'orange') {
+      // Beautiful Hot Pink glossy oval jewel candy
       const main = new THREE.Mesh(lozengeGeo, mat);
       const ridge = new THREE.Mesh(lozengeRingGeo, accent);
       ridge.position.z = 0.05;
       const glint = new THREE.Mesh(glintGeo, specularGlintMat);
-      glint.position.set(-0.1, 0.18, 0.27);
-      glint.scale.set(0.7, 1.35, 0.25);
-      body.add(main, ridge, glint);
+      glint.position.set(-0.11, 0.19, 0.28);
+      glint.scale.set(0.78, 1.5, 0.22);
+      const glint2 = new THREE.Mesh(glintGeo, softGlintMat);
+      glint2.position.set(0.11, -0.2, 0.26);
+      glint2.scale.set(0.45, 0.5, 0.2);
+      body.add(main, ridge, glint, glint2);
     } else if (color === 'yellow') {
       const drop = new THREE.Mesh(lemonDropGeo, mat);
       const band = new THREE.Mesh(lemonBandGeo, accent);
       band.position.y = -0.11;
       const glint = new THREE.Mesh(glintGeo, specularGlintMat);
-      glint.position.set(-0.12, 0.06, 0.26);
-      glint.scale.set(0.65, 1.4, 0.25);
-      body.add(drop, band, glint);
+      glint.position.set(-0.12, 0.07, 0.27);
+      glint.scale.set(0.72, 1.55, 0.22);
+      const glint2 = new THREE.Mesh(glintGeo, softGlintMat);
+      glint2.position.set(0.1, -0.18, 0.26);
+      glint2.scale.set(0.45, 0.45, 0.2);
+      body.add(drop, band, glint, glint2);
     } else if (color === 'green') {
       const pillow = new THREE.Mesh(greenPillowGeo, mat);
       const inset = new THREE.Mesh(greenInsetGeo, accent);
       inset.rotation.z = Math.PI / 4;
       inset.scale.set(0.7, 0.7, 0.94);
       const glint = new THREE.Mesh(glintGeo, specularGlintMat);
-      glint.position.set(-0.14, 0.18, 0.22);
-      glint.scale.set(0.9, 0.7, 0.25);
-      body.add(pillow, inset, glint);
+      glint.position.set(-0.15, 0.19, 0.23);
+      glint.scale.set(1.05, 0.75, 0.22);
+      const glint2 = new THREE.Mesh(glintGeo, softGlintMat);
+      glint2.position.set(0.15, -0.17, 0.22);
+      glint2.scale.set(0.5, 0.45, 0.2);
+      body.add(pillow, inset, glint, glint2);
     } else if (color === 'blue') {
       const sphere = new THREE.Mesh(blueSphereGeo, mat);
       const equat = new THREE.Mesh(blueEquatGeo, accent);
       equat.rotation.y = Math.PI / 6;
       const glint = new THREE.Mesh(glintGeo, specularGlintMat);
-      glint.position.set(-0.13, 0.16, 0.31);
-      glint.scale.set(0.95, 0.8, 0.25);
-      body.add(sphere, equat, glint);
+      glint.position.set(-0.14, 0.17, 0.32);
+      glint.scale.set(1.08, 0.88, 0.22);
+      const glint2 = new THREE.Mesh(glintGeo, softGlintMat);
+      glint2.position.set(0.15, -0.16, 0.3);
+      glint2.scale.set(0.45, 0.45, 0.2);
+      body.add(sphere, equat, glint, glint2);
     } else {
-      // Purple grape berry cluster
+      // Shiny Royal Purple grape berry cluster
       const center = new THREE.Mesh(berryCenterGeo, mat);
       center.position.set(0, 0, 0.11);
       body.add(center);
@@ -494,17 +554,26 @@ export function createCandyResourcePool(
         body.add(lobe);
       }
       const glint = new THREE.Mesh(glintGeo, specularGlintMat);
-      glint.position.set(-0.08, 0.14, 0.3);
-      glint.scale.set(0.85, 0.85, 0.25);
-      body.add(glint);
+      glint.position.set(-0.08, 0.15, 0.31);
+      glint.scale.set(0.95, 0.95, 0.22);
+      const glint2 = new THREE.Mesh(glintGeo, softGlintMat);
+      glint2.position.set(0.14, -0.12, 0.24);
+      glint2.scale.set(0.48, 0.48, 0.2);
+      body.add(glint, glint2);
     }
 
-    body.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) {
-        obj.castShadow = !isSoftwareGl;
-        obj.receiveShadow = !isSoftwareGl;
-      }
-    });
+    if (enableShadows) {
+      body.traverse((obj) => {
+        if (
+          obj instanceof THREE.Mesh &&
+          obj.material !== specularGlintMat &&
+          obj.material !== softGlintMat
+        ) {
+          obj.castShadow = true;
+          obj.receiveShadow = false;
+        }
+      });
+    }
     return body;
   }
 
@@ -516,7 +585,7 @@ export function createCandyResourcePool(
 
       if (special === 'color-bomb') {
         const core = new THREE.Mesh(colorBombCoreGeo, chocolateMat);
-        core.castShadow = !isSoftwareGl;
+        core.castShadow = enableShadows;
         group.add(core);
 
         sprinkleDirs.forEach((dir, i) => {
@@ -536,7 +605,7 @@ export function createCandyResourcePool(
         // Bold candy-cane striped glossy orb matching the exact red/white striped candies in the screenshot!
         const stripedMat = special === 'striped-h' ? stripedHMats[color] : stripedVMats[color];
         const orb = new THREE.Mesh(stripedOrbGeo, stripedMat);
-        orb.castShadow = !isSoftwareGl;
+        orb.castShadow = enableShadows;
         group.add(orb);
 
         [-0.16, 0, 0.16].forEach((offset) => {

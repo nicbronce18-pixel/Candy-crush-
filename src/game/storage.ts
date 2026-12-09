@@ -1,4 +1,11 @@
-import { BoardAngleId, BoosterType, GameSaveData } from './types';
+import { TOTAL_LEVELS } from './levels';
+import {
+  BoardAngleId,
+  BoosterType,
+  DifficultySetting,
+  GameSaveData,
+  SceneThemeId,
+} from './types';
 
 const STORAGE_KEY = 'sugar_crush_3d_save_v1';
 
@@ -12,7 +19,10 @@ const DEFAULT_SAVE: GameSaveData = {
     shuffle: 3,
   },
   preferredAngle: 'classic',
+  sceneTheme: 'factory',
+  difficultySetting: 'classic',
   muted: false,
+  musicEnabled: true,
 };
 
 export function loadSaveData(): GameSaveData {
@@ -21,7 +31,7 @@ export function loadSaveData(): GameSaveData {
     if (!raw) return { ...DEFAULT_SAVE, boosters: { ...DEFAULT_SAVE.boosters } };
     const parsed = JSON.parse(raw) as Partial<GameSaveData>;
     return {
-      highestUnlocked: Math.max(1, parsed.highestUnlocked ?? 1),
+      highestUnlocked: Math.min(TOTAL_LEVELS, Math.max(1, parsed.highestUnlocked ?? 1)),
       levelStars: parsed.levelStars ?? {},
       levelHighScores: parsed.levelHighScores ?? {},
       boosters: {
@@ -30,7 +40,10 @@ export function loadSaveData(): GameSaveData {
         shuffle: parsed.boosters?.shuffle ?? 3,
       },
       preferredAngle: (parsed.preferredAngle as BoardAngleId) ?? 'classic',
+      sceneTheme: (parsed.sceneTheme as SceneThemeId) ?? 'factory',
+      difficultySetting: (parsed.difficultySetting as DifficultySetting) ?? 'classic',
       muted: Boolean(parsed.muted),
+      musicEnabled: parsed.musicEnabled ?? true,
     };
   } catch {
     return { ...DEFAULT_SAVE, boosters: { ...DEFAULT_SAVE.boosters } };
@@ -56,7 +69,7 @@ export function recordLevelVictory(
   const isFirstClear = prevStars === 0;
 
   const updatedBoosters: Record<BoosterType, number> = { ...current.boosters };
-  // Reward a bonus booster every 2 levels cleared for endless fun
+  // Reward a bonus booster every 2 levels cleared across the 1,000-level Saga
   if (isFirstClear && levelNumber % 2 === 0) {
     const order: BoosterType[] = ['hammer', 'swap', 'shuffle'];
     const reward = order[(levelNumber / 2 - 1) % order.length];
@@ -65,7 +78,7 @@ export function recordLevelVictory(
 
   const next: GameSaveData = {
     ...current,
-    highestUnlocked: Math.max(current.highestUnlocked, levelNumber + 1),
+    highestUnlocked: Math.min(TOTAL_LEVELS, Math.max(current.highestUnlocked, levelNumber + 1)),
     levelStars: {
       ...current.levelStars,
       [levelNumber]: Math.max(prevStars, stars),

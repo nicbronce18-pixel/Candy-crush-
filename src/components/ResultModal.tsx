@@ -1,5 +1,12 @@
 import React from 'react';
-import { ArrowRight, RotateCcw, Star } from 'lucide-react';
+import {
+  ArrowRight,
+  Crown,
+  Map as MapIcon,
+  RotateCcw,
+  Star,
+} from 'lucide-react';
+import { TOTAL_LEVELS } from '../game/levels';
 import { LevelConfig } from '../game/types';
 
 interface ResultModalProps {
@@ -10,6 +17,7 @@ interface ResultModalProps {
   highScore: number;
   onNextLevel: () => void;
   onReplay: () => void;
+  onBackToMap: () => void;
 }
 
 export const ResultModal: React.FC<ResultModalProps> = ({
@@ -20,42 +28,60 @@ export const ResultModal: React.FC<ResultModalProps> = ({
   highScore,
   onNextLevel,
   onReplay,
+  onBackToMap,
 }) => {
   if (!mode) return null;
 
   const isWin = mode === 'won';
+  const isGrandFinale = isWin && levelConfig.levelNumber >= TOTAL_LEVELS;
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0e0415]/85 p-4"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-[#14051f]/80 p-4"
       role="dialog"
       aria-modal="true"
       aria-label={isWin ? 'Level Complete' : 'Out of Moves'}
     >
-      <div className="w-full max-w-md rounded-2xl bg-[#271138] border border-pink-300/25 shadow-2xl p-7 text-center">
-        <p className="text-xs font-semibold text-pink-300 tracking-wide mb-1">
-          Level {levelConfig.levelNumber} · {levelConfig.shapeName}
+      <div
+        className="w-full max-w-md rounded-[32px] border-[4px] border-[#ffd6ec] shadow-2xl p-7 text-center"
+        style={{
+          background: 'linear-gradient(180deg, #ff8ac4 0%, #ee4a98 28%, #6d1c58 100%)',
+        }}
+      >
+        <p className="text-xs font-bold text-pink-100 tracking-wide mb-1">
+          Level {levelConfig.levelNumber} / {TOTAL_LEVELS} · {levelConfig.shapeName}
         </p>
 
-        <h2 className="font-display text-3xl font-bold text-white mb-4">
-          {isWin ? 'Sugar Crush!' : 'Out of Moves'}
+        <h2 className="font-display text-4xl font-bold text-white drop-shadow-[0_3px_4px_rgba(90,0,45,0.65)] mb-2">
+          {isGrandFinale ? 'Grand Champion!' : isWin ? 'Sugar Crush!' : 'Out of Moves'}
         </h2>
+
+        {isGrandFinale && (
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 mb-3 rounded-full bg-amber-400 text-[#471703] font-display font-bold text-xs shadow">
+            <Crown className="w-4 h-4 fill-amber-700 text-amber-800" />
+            All 1,000 Saga Levels Conquered!
+          </div>
+        )}
 
         {/* Stars Row */}
         {isWin && (
-          <div className="flex items-center justify-center gap-3 mb-5">
+          <div className="flex items-center justify-center gap-3 my-4">
             {[1, 2, 3].map((i) => {
               const earned = i <= stars;
               return (
                 <div
                   key={i}
-                  className={`flex items-center justify-center rounded-full ${
-                    i === 2 ? 'w-14 h-14 -mt-3' : 'w-11 h-11'
-                  } ${earned ? 'bg-amber-400/20' : 'bg-white/5'}`}
+                  className={`flex items-center justify-center rounded-full border-2 ${
+                    i === 2 ? 'w-16 h-16 -mt-3' : 'w-12 h-12'
+                  } ${
+                    earned
+                      ? 'bg-[#fff3c4] border-[#ffd24d] shadow-lg'
+                      : 'bg-[#4f1343]/60 border-white/15'
+                  }`}
                 >
                   <Star
-                    className={`${i === 2 ? 'w-9 h-9' : 'w-7 h-7'} ${
-                      earned ? 'text-amber-400 fill-amber-400' : 'text-white/20'
+                    className={`${i === 2 ? 'w-10 h-10' : 'w-7 h-7'} ${
+                      earned ? 'text-[#ffb703] fill-[#ffb703]' : 'text-white/25'
                     }`}
                   />
                 </div>
@@ -65,16 +91,16 @@ export const ResultModal: React.FC<ResultModalProps> = ({
         )}
 
         {/* Score Summary */}
-        <div className="rounded-xl bg-[#1b0b28] border border-white/10 p-4 mb-6 flex items-center justify-around">
+        <div className="rounded-2xl bg-[#47103f]/85 border-2 border-[#ffa6d5]/60 p-4 mb-6 flex items-center justify-around">
           <div>
-            <div className="text-xs text-pink-200/70">Score</div>
+            <div className="text-xs font-semibold text-pink-200">Score</div>
             <div className="font-display text-2xl font-bold text-white tabular-nums">
               {score.toLocaleString()}
             </div>
           </div>
-          <div className="w-px h-9 bg-white/10" aria-hidden="true" />
+          <div className="w-px h-9 bg-white/15" aria-hidden="true" />
           <div>
-            <div className="text-xs text-pink-200/70">Best</div>
+            <div className="text-xs font-semibold text-pink-200">Best</div>
             <div className="font-display text-2xl font-bold text-amber-300 tabular-nums">
               {Math.max(score, highScore).toLocaleString()}
             </div>
@@ -82,23 +108,32 @@ export const ResultModal: React.FC<ResultModalProps> = ({
         </div>
 
         {/* Actions */}
-        <div className="flex items-center justify-center gap-3">
+        <div className="flex items-center justify-center gap-2.5">
+          <button
+            type="button"
+            onClick={onBackToMap}
+            className="flex items-center justify-center gap-1.5 px-4 py-3 rounded-full bg-[#4a1442] hover:bg-[#611a57] border-2 border-pink-200/60 text-white font-display font-bold text-sm transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <MapIcon className="w-4 h-4" />
+            Map
+          </button>
+
           <button
             type="button"
             onClick={onReplay}
-            className="flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-white/10 hover:bg-white/20 text-white font-semibold text-sm transition-colors whitespace-nowrap cursor-pointer"
+            className="flex items-center justify-center gap-1.5 px-5 py-3 rounded-full bg-gradient-to-b from-[#49c6ff] to-[#157be6] border-2 border-[#c2ecff] shadow-[0_4px_0_#0b4d9c] text-white font-display font-bold text-sm transition-transform hover:scale-105 whitespace-nowrap cursor-pointer"
           >
             <RotateCcw className="w-4 h-4" />
             {isWin ? 'Replay' : 'Try Again'}
           </button>
 
-          {isWin && (
+          {isWin && !isGrandFinale && (
             <button
               type="button"
               onClick={onNextLevel}
-              className="flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-pink-500 hover:bg-pink-400 text-white font-semibold text-sm transition-colors whitespace-nowrap cursor-pointer"
+              className="flex items-center justify-center gap-1.5 px-6 py-3 rounded-full bg-gradient-to-b from-[#4be364] to-[#18a636] border-2 border-[#d1ffcf] shadow-[0_4px_0_#0f6e24] text-white font-display font-bold text-sm transition-transform hover:scale-105 whitespace-nowrap cursor-pointer"
             >
-              Next Level
+              Next
               <ArrowRight className="w-4 h-4" />
             </button>
           )}

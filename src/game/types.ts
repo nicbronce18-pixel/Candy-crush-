@@ -2,6 +2,16 @@ export type CandyColor = 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'purpl
 
 export type SpecialType = 'none' | 'striped-h' | 'striped-v' | 'wrapped' | 'color-bomb';
 
+export type AppScreen = 'home' | 'map' | 'play';
+
+export type SceneThemeId = 'meadow' | 'factory';
+
+export type DifficultyTier = 'normal' | 'hard' | 'super-hard';
+
+export type DifficultySetting = 'classic' | 'hard' | 'expert';
+
+export type BoardGlassStyle = 'prism-glass' | 'frosted-glass' | 'royal-jewel';
+
 export type BoardAngleId =
   | 'classic'
   | 'isometric'
@@ -12,7 +22,27 @@ export type BoardAngleId =
 
 export type BoosterType = 'hammer' | 'swap' | 'shuffle';
 
-export type ObjectiveType = 'jelly' | 'frosting' | 'collect' | 'score';
+export type ObjectiveType =
+  | 'jelly'
+  | 'frosting'
+  | 'licorice'
+  | 'collect'
+  | 'striped'
+  | 'special'
+  | 'score';
+
+export interface BoardPalette {
+  id: string;
+  name: string;
+  bezelHex: string;
+  bezelEmissive: string;
+  trimHex: string;
+  tileAHex: string;
+  tileBHex: string;
+  tileEmissive: string;
+  gemHex: string;
+  accentHex: string;
+}
 
 export interface CandyPiece {
   id: number;
@@ -48,6 +78,9 @@ export interface LevelConfig {
   levelNumber: number;
   name: string;
   shapeName: string;
+  difficulty: DifficultyTier;
+  scoreMultiplier: number;
+  boardPalette: BoardPalette;
   rows: number;
   cols: number;
   moves: number;
@@ -101,6 +134,8 @@ export interface GameHudState {
   levelNumber: number;
   levelName: string;
   shapeName: string;
+  difficulty: DifficultyTier;
+  paletteName: string;
   movesLeft: number;
   score: number;
   starThresholds: [number, number, number];
@@ -127,7 +162,10 @@ export interface GameSaveData {
   levelHighScores: Record<number, number>;
   boosters: Record<BoosterType, number>;
   preferredAngle: BoardAngleId;
+  sceneTheme: SceneThemeId;
+  difficultySetting: DifficultySetting;
   muted: boolean;
+  musicEnabled: boolean;
 }
 
 export const CANDY_COLORS: CandyColor[] = [
@@ -140,12 +178,12 @@ export const CANDY_COLORS: CandyColor[] = [
 ];
 
 export const CANDY_HEX: Record<CandyColor, string> = {
-  red: '#ff234b',
-  orange: '#ff8a18',
-  yellow: '#ffe01b',
-  green: '#24d644',
-  blue: '#1f8bff',
-  purple: '#b635ff',
+  red: '#e80029',
+  orange: '#ff1282',
+  yellow: '#ffc400',
+  green: '#1ee008',
+  blue: '#0090ff',
+  purple: '#8e14ff',
 };
 
 export interface BoardAnglePreset {
@@ -184,7 +222,7 @@ export const BOARD_ANGLE_PRESETS: BoardAnglePreset[] = [
     position: [0, 7.2, 10.4],
     target: [0, -0.3, 0],
     fov: 41,
-    description: 'Elevated arcade tilt over the candy factory',
+    description: 'Elevated arcade tilt over the candy world',
   },
   {
     id: 'heroic',

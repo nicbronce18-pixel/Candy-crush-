@@ -1,60 +1,99 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeftRight,
-  Box,
-  ChevronDown,
-  ChevronUp,
-  Grid2x2,
+  Check,
+  Crown,
+  Flame,
   Hammer,
+  Hand,
+  Home,
   Lightbulb,
+  Map as MapIcon,
+  Maximize2,
+  Minimize2,
+  Music,
   RotateCcw,
   Settings,
   Shuffle,
   Star,
+  Sun,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
 import { CandyBoard3D, CandyBoard3DHandle } from './components/CandyBoard3D';
-import { LevelMapModal } from './components/LevelMapModal';
+import { HomePage } from './components/HomePage';
+import { LevelMapPage } from './components/LevelMapPage';
+import { LoadingScreen } from './components/LoadingScreen';
+import {
+  formatObjectiveRemaining,
+  getObjectiveShortTag,
+  ObjectiveIcon,
+} from './components/ObjectiveIcon';
+import { InterstitialVideoAdOverlay } from './components/InterstitialVideoAdOverlay';
 import { ResultModal } from './components/ResultModal';
-import { getLevelConfig } from './game/levels';
+import {
+  initInterstitialAds,
+  InterstitialPlacement,
+  setGameplayActive,
+  shouldShowInterstitialForEvent,
+  tryShowNativeAndroidInterstitial,
+} from './game/ads';
+import { getLevelConfig, TOTAL_LEVELS } from './game/levels';
 import { soundEngine } from './game/sound';
 import { loadSaveData, recordLevelVictory, saveGameData } from './game/storage';
 import {
-  BOARD_ANGLE_PRESETS,
+  AppScreen,
   BoardAngleId,
   BoosterType,
-  CANDY_HEX,
   CalloutMessage,
+  DifficultySetting,
   GameHudState,
   GameSaveData,
+  SceneThemeId,
 } from './game/types';
 
 export default function App() {
+  const [screen, setScreen] = useState<AppScreen>('home');
   const [saveData, setSaveData] = useState<GameSaveData>(() => loadSaveData());
-  const [levelNumber, setLevelNumber] = useState<number>(() => 1);
-  const [boardAngle, setBoardAngle] = useState<BoardAngleId>(() => saveData.preferredAngle);
+  const [levelNumber, setLevelNumber] = useState<number>(() => saveData.highestUnlocked || 1);
+  const [boardAngle] = useState<BoardAngleId>(() => saveData.preferredAngle);
+  const [sceneTheme, setSceneTheme] = useState<SceneThemeId>(() => saveData.sceneTheme);
+  const [difficultySetting] = useState<DifficultySetting>(
+    () => saveData.difficultySetting
+  );
   const [activeBooster, setActiveBooster] = useState<BoosterType | null>(null);
-  const [angleDockOpen, setAngleDockOpen] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [levelMapOpen, setLevelMapOpen] = useState(false);
+  const [fullScreenMode, setFullScreenMode] = useState(false);
+  const [appLoading, setAppLoading] = useState(true);
+  const [levelLoading, setLevelLoading] = useState<{
+    levelNumber: number;
+    shapeName: string;
+    paletteName: string;
+  } | null>(null);
   const [resultModal, setResultModal] = useState<{
     mode: 'won' | 'lost';
     score: number;
     stars: number;
+  } | null>(null);
+  const [interstitialSession, setInterstitialSession] = useState<{
+    onDone: () => void;
   } | null>(null);
   const [callouts, setCallouts] = useState<CalloutMessage[]>([]);
 
   const boardRef = useRef<CandyBoard3DHandle | null>(null);
   const calloutIdRef = useRef(1);
 
-  const levelConfig = useMemo(() => getLevelConfig(levelNumber), [levelNumber]);
+  const levelConfig = useMemo(
+    () => getLevelConfig(levelNumber, difficultySetting),
+    [levelNumber, difficultySetting]
+  );
 
   const [hud, setHud] = useState<GameHudState>(() => ({
     levelNumber: levelConfig.levelNumber,
     levelName: levelConfig.name,
     shapeName: levelConfig.shapeName,
+    difficulty: levelConfig.difficulty,
+    paletteName: levelConfig.boardPalette.name,
     movesLeft: levelConfig.moves,
     score: 0,
     starThresholds: levelConfig.starThresholds,
@@ -69,46 +108,72 @@ export default function App() {
   }));
 
   useEffect(() => {
-    soundEngine.setMuted(saveData.muted);
-  }, [saveData.muted]);
+    soundEngine.setMuted(saveData.muted || Boolean(interstitialSession));
+    soundEngine.setMusicEnabled(saveData.musicEnabled);
+  }, [saveData.muted, saveData.musicEnabled, interstitialSession]);
+
+  // Hard guard: ads can NEVER appear during active gameplay
+  useEffect(() => {
+    const active =
+      screen === 'play' &&
+      hud.status === 'playing' &&
+      !resultModal &&
+      !interstitialSession &&
+      !levelLoading;
+    setGameplayActive(active);
+  }, [screen, hud.status, resultModal, interstitialSession, levelLoading]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'h' || e.key === 'H') {
-        setAngleDockOpen((prev) => !prev);
-      } else if (e.key === 'Escape') {
+      if (e.key === 'Escape') {
         setActiveBooster(null);
         setSettingsOpen(false);
-        setLevelMapOpen(false);
+      }
+    };
+    const onFsChange = () => {
+      if (!document.fullscreenElement) {
+        setFullScreenMode(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('fullscreenchange', onFsChange);
+    };
   }, []);
 
-  const handleSelectAngle = useCallback((angleId: BoardAngleId) => {
-    setBoardAngle(angleId);
+  const handleToggleFullScreen = useCallback(() => {
+    soundEngine.playSelect();
+    setFullScreenMode((prev) => {
+      const next = !prev;
+      try {
+        if (next && !document.fullscreenElement) {
+          document.documentElement.requestFullscreen?.().catch(() => {});
+        } else if (!next && document.fullscreenElement) {
+          document.exitFullscreen?.().catch(() => {});
+        }
+      } catch {
+        // Iframe sandbox fallback still zooms full board immersively
+      }
+      return next;
+    });
+  }, []);
+
+  const handleChangeTheme = useCallback((theme: SceneThemeId) => {
+    setSceneTheme(theme);
     soundEngine.playSelect();
     setSaveData((prev) => {
-      const next = { ...prev, preferredAngle: angleId };
+      const next = { ...prev, sceneTheme: theme };
       saveGameData(next);
       return next;
     });
   }, []);
 
-  const handleCycleAngle = useCallback(() => {
-    const idx = BOARD_ANGLE_PRESETS.findIndex((p) => p.id === boardAngle);
-    const nextPreset = BOARD_ANGLE_PRESETS[(idx + 1) % BOARD_ANGLE_PRESETS.length];
-    handleSelectAngle(nextPreset.id);
-    const id = calloutIdRef.current++;
-    setCallouts((prev) => [
-      ...prev.slice(-1),
-      { id, text: nextPreset.label, subtext: nextPreset.description, color: '#7dd3fc' },
-    ]);
-    window.setTimeout(() => {
-      setCallouts((prev) => prev.filter((c) => c.id !== id));
-    }, 1000);
-  }, [boardAngle, handleSelectAngle]);
+  // Initialize Google AdMob Interstitial Video Ads & preload first ad in advance
+  useEffect(() => {
+    initInterstitialAds();
+  }, []);
 
   const handleToggleMute = useCallback(() => {
     setSaveData((prev) => {
@@ -118,6 +183,50 @@ export default function App() {
       return next;
     });
   }, []);
+
+  const handleToggleMusic = useCallback(() => {
+    setSaveData((prev) => {
+      const next = { ...prev, musicEnabled: !prev.musicEnabled };
+      soundEngine.setMusicEnabled(next.musicEnabled);
+      if (next.musicEnabled && !next.muted) {
+        soundEngine.playSelect();
+      }
+      saveGameData(next);
+      return next;
+    });
+  }, []);
+
+  const runInterstitialVideoAd = useCallback(
+    (placement: InterstitialPlacement, onContinue: () => void) => {
+      // Explicitly mark gameplay inactive for end-of-level / between-level transition
+      setGameplayActive(false);
+
+      if (!shouldShowInterstitialForEvent(placement)) {
+        onContinue();
+        return;
+      }
+
+      const wasMuted = saveData.muted;
+      soundEngine.setMuted(true);
+
+      void tryShowNativeAndroidInterstitial(placement).then((result) => {
+        if (result === 'use-web') {
+          // Web development preview: play full-screen Google IMA test video ad
+          setInterstitialSession({
+            onDone: () => {
+              soundEngine.setMuted(wasMuted);
+              onContinue();
+            },
+          });
+        } else {
+          // Native Android AdMob showed the ad (or ad was unavailable -> continue normally)
+          soundEngine.setMuted(wasMuted);
+          onContinue();
+        }
+      });
+    },
+    [saveData.muted]
+  );
 
   const handleCallout = useCallback(
     (text: string, subtext: string | undefined, color: string) => {
@@ -148,7 +257,10 @@ export default function App() {
   const handleBoosterClick = useCallback(
     (booster: BoosterType) => {
       if (hud.status !== 'playing' || hud.isAnimating) return;
-      if (saveData.boosters[booster] <= 0) return;
+      if (saveData.boosters[booster] <= 0) {
+        soundEngine.playInvalidSwap();
+        return;
+      }
 
       if (booster === 'shuffle') {
         setActiveBooster(null);
@@ -165,20 +277,61 @@ export default function App() {
   const handleLevelComplete = useCallback(
     (score: number, stars: number) => {
       setSaveData((prev) => recordLevelVictory(prev, levelNumber, score, stars));
-      setResultModal({ mode: 'won', score, stars });
+      runInterstitialVideoAd('after-level-win', () => {
+        setResultModal({ mode: 'won', score, stars });
+      });
     },
-    [levelNumber]
+    [levelNumber, runInterstitialVideoAd]
   );
 
-  const handleLevelFailed = useCallback((score: number) => {
-    setResultModal({ mode: 'lost', score, stars: 0 });
-  }, []);
+  const handleLevelFailed = useCallback(
+    (score: number) => {
+      runInterstitialVideoAd('after-level-loss', () => {
+        setResultModal({ mode: 'lost', score, stars: 0 });
+      });
+    },
+    [runInterstitialVideoAd]
+  );
+
+  const startPlayingLevel = useCallback(
+    (num: number) => {
+      const requested = Math.max(1, Math.min(TOTAL_LEVELS, Math.floor(num || 1)));
+      if (requested > saveData.highestUnlocked) {
+        soundEngine.playInvalidSwap();
+        return;
+      }
+      runInterstitialVideoAd('between-levels', () => {
+        const nextCfg = getLevelConfig(requested, difficultySetting);
+        setLevelNumber(requested);
+        setResultModal(null);
+        setActiveBooster(null);
+        setSettingsOpen(false);
+        setCallouts([]);
+        setLevelLoading({
+          levelNumber: requested,
+          shapeName: nextCfg.shapeName,
+          paletteName: nextCfg.boardPalette.name,
+        });
+        setScreen('play');
+      });
+    },
+    [saveData.highestUnlocked, difficultySetting, runInterstitialVideoAd]
+  );
 
   const handleNextLevel = useCallback(() => {
-    setResultModal(null);
-    setActiveBooster(null);
-    setLevelNumber((n) => n + 1);
-  }, []);
+    runInterstitialVideoAd('between-levels', () => {
+      const nextNum = Math.min(TOTAL_LEVELS, saveData.highestUnlocked, levelNumber + 1);
+      const nextCfg = getLevelConfig(nextNum, difficultySetting);
+      setResultModal(null);
+      setActiveBooster(null);
+      setLevelNumber(nextNum);
+      setLevelLoading({
+        levelNumber: nextNum,
+        shapeName: nextCfg.shapeName,
+        paletteName: nextCfg.boardPalette.name,
+      });
+    });
+  }, [levelNumber, saveData.highestUnlocked, difficultySetting, runInterstitialVideoAd]);
 
   const handleReplay = useCallback(() => {
     setResultModal(null);
@@ -187,13 +340,46 @@ export default function App() {
     boardRef.current?.restartLevel();
   }, []);
 
-  const handleSelectLevel = useCallback((num: number) => {
-    setResultModal(null);
-    setActiveBooster(null);
-    setSettingsOpen(false);
-    setLevelNumber(num);
-  }, []);
+  // 1. HOME PAGE (Fairytale Candy Kingdom matching Image 2)
+  if (screen === 'home') {
+    return (
+      <>
+        <HomePage
+          saveData={saveData}
+          onOpenMap={() => setScreen('map')}
+          onToggleMute={handleToggleMute}
+          onChangeTheme={handleChangeTheme}
+        />
+        {appLoading && (
+          <LoadingScreen mode="app" onComplete={() => setAppLoading(false)} />
+        )}
+      </>
+    );
+  }
 
+  // 2. ENDLESS LEVEL SAGA MAP PAGE (Winding Saga Road matching Image 1)
+  if (screen === 'map') {
+    return (
+      <>
+        <LevelMapPage
+          saveData={saveData}
+          difficultySetting={difficultySetting}
+          onPlayLevel={startPlayingLevel}
+          onBackHome={() => setScreen('home')}
+        />
+        <InterstitialVideoAdOverlay
+          open={Boolean(interstitialSession)}
+          onFinish={() => {
+            const done = interstitialSession?.onDone;
+            setInterstitialSession(null);
+            done?.();
+          }}
+        />
+      </>
+    );
+  }
+
+  // 3. PREMIUM 3D PLAY PAGE (Exact Glossy Pink Scalloped Top Bar & 5-Orb Bottom Dock matching Images 3 & 4!)
   const maxStarScore = hud.starThresholds[2] || 1;
   const scorePct = Math.min(100, Math.round((hud.score / maxStarScore) * 100));
   const earnedStarsLive =
@@ -206,13 +392,20 @@ export default function App() {
           : 0;
 
   return (
-    <div className="relative w-screen h-screen overflow-hidden bg-[#1b0b18] select-none">
-      {/* 100% Full-Viewport 3D WebGL Scene */}
+    <div
+      className={`relative w-screen h-screen overflow-hidden select-none ${
+        sceneTheme === 'meadow' ? 'bg-[#9be6c8]' : 'bg-[#1b0b18]'
+      }`}
+    >
+      {/* 100% Full-Viewport Interactive 3D WebGL Board */}
       <div className="absolute inset-0 z-0">
         <CandyBoard3D
           ref={boardRef}
           levelConfig={levelConfig}
           boardAngle={boardAngle}
+          sceneTheme={sceneTheme}
+          glassStyle="prism-glass"
+          fullScreenZoom={fullScreenMode}
           activeBooster={activeBooster}
           boosters={saveData.boosters}
           onHudUpdate={setHud}
@@ -224,230 +417,297 @@ export default function App() {
         />
       </div>
 
-      {/* LEFT GLOSSY CANDY PINK SIDEBAR HUD (Exact Screenshot Layout) */}
-      <aside
-        aria-label="Game status and boosters"
-        className="fixed left-3 sm:left-5 top-1/2 -translate-y-1/2 z-20 w-[92px] sm:w-[114px] rounded-[28px] p-2 sm:p-2.5 flex flex-col items-center gap-2.5 border-[3px] border-[#ffd6ec] shadow-[0_12px_32px_rgba(0,0,0,0.65),inset_0_3px_8px_rgba(255,255,255,0.65)]"
-        style={{
-          background: 'linear-gradient(180deg, #ff8ac4 0%, #f456a0 45%, #d63b86 100%)',
-        }}
-      >
-        {/* Top Moves Glossy Pink Capsule */}
+      {/* TOP GLOSSY PINK SCALLOPED HEADER BAR (Compacts gracefully in Full Screen Mode) */}
+      <header className="fixed top-0 left-0 right-0 z-20 pointer-events-none flex justify-center">
         <div
-          className="w-full rounded-[20px] py-2 sm:py-2.5 px-2 text-center border-2 border-[#ffcce6] shadow-[inset_0_4px_6px_rgba(255,255,255,0.45),0_4px_8px_rgba(110,12,62,0.45)]"
+          className={`pointer-events-auto relative w-full transition-all duration-200 ${
+            fullScreenMode
+              ? 'max-w-[760px] rounded-b-[22px] px-3 sm:px-5 pt-1 pb-1.5 opacity-92'
+              : 'max-w-[920px] rounded-b-[28px] px-3 sm:px-6 pt-1.5 pb-2.5'
+          } border-b-[4px] border-x-[3px] border-[#ff72b8] shadow-[0_8px_22px_rgba(70,10,45,0.38)] grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-5`}
           style={{
-            background: 'linear-gradient(180deg, #ff6db5 0%, #db2e80 100%)',
+            background:
+              'linear-gradient(180deg, #ffe2f2 0%, #ffb5dc 45%, #ff8bc9 100%)',
           }}
         >
-          <div
-            className={`font-display text-3xl sm:text-4xl font-bold leading-none tabular-nums drop-shadow-[0_2px_3px_rgba(90,0,40,0.65)] ${
-              hud.movesLeft <= 5 ? 'text-amber-200' : 'text-white'
-            }`}
-          >
-            {hud.movesLeft}
-          </div>
-          <div className="text-[10px] font-bold text-pink-100/90 mt-0.5 leading-none">
-            Moves
-          </div>
-        </div>
-
-        {/* Middle Recessed Plum Objective Box (Glossy Jelly Cube + Counter) */}
-        <div
-          className="w-full rounded-[18px] py-2.5 px-2 border-2 border-[#ff9dd2]/75 shadow-[inset_0_4px_10px_rgba(32,4,36,0.75)] flex flex-col items-center gap-1"
-          style={{
-            background: 'linear-gradient(180deg, #742868 0%, #4b1548 100%)',
-          }}
-        >
-          <div className="flex items-center justify-center gap-2">
-            {/* Glossy 3D Jelly Cube / Objective Icon */}
-            <div
-              className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg border-2 border-white/60 shadow-[0_3px_8px_rgba(0,0,0,0.45),inset_0_3px_5px_rgba(255,255,255,0.6)] shrink-0"
-              style={{
-                background:
-                  hud.objective.type === 'jelly'
-                    ? 'linear-gradient(135deg, #c084fc 0%, #7c3aed 55%, #4f46e5 100%)'
-                    : hud.objective.type === 'frosting'
-                      ? 'linear-gradient(135deg, #fff5e1 0%, #f3c186 100%)'
-                      : hud.objective.candyColor
-                        ? `linear-gradient(135deg, #ffffff55 0%, ${CANDY_HEX[hud.objective.candyColor]} 100%)`
-                        : 'linear-gradient(135deg, #fde047 0%, #f59e0b 100%)',
-              }}
-              aria-hidden="true"
-            />
-            <span className="font-display text-xl sm:text-2xl font-bold text-white tabular-nums drop-shadow-[0_2px_2px_rgba(0,0,0,0.7)]">
-              {hud.objective.type === 'score'
-                ? hud.objectiveRemaining === 0
-                  ? '✓'
-                  : `${Math.ceil(hud.objectiveRemaining / 1000)}k`
-                : hud.objectiveRemaining}
-            </span>
-          </div>
-          <span className="text-[10px] font-semibold text-pink-100/85 truncate max-w-full">
-            {hud.objective.label}
-          </span>
-        </div>
-
-        {/* 3-Star Progress Meter (Sky Blue Bar matching screenshot!) */}
-        <div className="w-full px-1">
-          <div className="flex items-center justify-between px-1 mb-1">
-            {[1, 2, 3].map((i) => (
-              <Star
-                key={i}
-                className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${
-                  i <= earnedStarsLive
-                    ? 'text-amber-300 fill-amber-300 drop-shadow-[0_1px_3px_rgba(0,0,0,0.6)]'
-                    : 'text-[#6e1c4a]/70 fill-[#8f2d64]/60'
-                }`}
+          {/* LEFT: 3 Golden Stars + Glossy Sky-Blue Filling Score Bar */}
+          <div className="flex flex-col items-stretch justify-center min-w-0">
+            <div className="flex items-center justify-between px-3 sm:px-5 -mb-0.5 z-10">
+              {[1, 2, 3].map((i) => (
+                <Star
+                  key={i}
+                  className={`w-5 h-5 sm:w-6 sm:h-6 ${
+                    i <= earnedStarsLive
+                      ? 'text-[#ffb703] fill-[#ffd23f] drop-shadow-[0_2px_2px_rgba(140,60,0,0.5)]'
+                      : 'text-[#d94890] fill-[#ffc4e4]/70'
+                  }`}
+                />
+              ))}
+            </div>
+            <div className="relative h-6 sm:h-7 w-full rounded-full bg-[#e64d9c] border-2 border-[#ff9dd2] shadow-[inset_0_3px_6px_rgba(110,15,65,0.55)] overflow-hidden flex items-center justify-center">
+              <div
+                className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-b from-[#6ce0ff] via-[#27b3f5] to-[#0d82d9] transition-all duration-300"
+                style={{ width: `${Math.max(12, scorePct)}%` }}
               />
-            ))}
+              <span className="relative z-10 font-display text-sm sm:text-base font-bold text-white tabular-nums drop-shadow-[0_1px_2px_rgba(0,45,95,0.85)]">
+                {hud.score.toLocaleString()}
+              </span>
+            </div>
           </div>
-          <div className="h-2.5 w-full rounded-full bg-[#6d1e4c] border border-[#ffb6dc]/60 p-0.5 shadow-inner overflow-hidden">
+
+          {/* CENTER: Scalloped Cream-Pink Moves Medallion Dipping Down */}
+          <div className="relative -mb-6 sm:-mb-7 px-4 sm:px-6 pt-1 pb-2.5 rounded-b-full bg-gradient-to-b from-[#ffeef7] to-[#ffd2ea] border-[3px] border-t-0 border-[#ff82c4] shadow-[0_6px_14px_rgba(90,10,55,0.3)] flex flex-col items-center justify-center min-w-[104px] sm:min-w-[132px]">
+            <div className="flex items-center gap-1.5 text-[10px] sm:text-[11px] font-bold text-[#c24685] leading-none mb-0.5 whitespace-nowrap tabular-nums">
+              {hud.difficulty === 'super-hard' ? (
+                <span className="text-[#dc2626] flex items-center gap-0.5">
+                  <Crown className="w-3 h-3 fill-amber-400 text-amber-500" />
+                  Super
+                </span>
+              ) : hud.difficulty === 'hard' ? (
+                <span className="text-[#7c22d4] flex items-center gap-0.5">
+                  <Flame className="w-3 h-3 fill-purple-500 text-purple-600" />
+                  Hard
+                </span>
+              ) : (
+                <span className="text-[#f03e7b]">♥ 5</span>
+              )}
+              <span aria-hidden="true">|</span>
+              <span>
+                Lv. {hud.levelNumber}/{TOTAL_LEVELS}
+              </span>
+            </div>
             <div
-              className="h-full rounded-full bg-gradient-to-r from-[#38bdf8] via-[#60d5ff] to-[#a5f3fc] transition-all duration-300"
-              style={{ width: `${Math.max(10, scorePct)}%` }}
-            />
+              className={`font-display text-3xl sm:text-4xl font-bold leading-none tabular-nums ${
+                hud.movesLeft <= 5 ? 'text-[#e11d48]' : 'text-[#8c1d5a]'
+              }`}
+            >
+              {hud.movesLeft}
+            </div>
+            <div className="text-[9px] font-bold text-[#9c2a6b] leading-none mt-0.5 whitespace-nowrap">
+              {hud.shapeName}
+            </div>
           </div>
-          <div className="text-center text-[10px] font-bold text-white/95 tabular-nums mt-1 drop-shadow-[0_1px_2px_rgba(90,0,40,0.7)]">
-            {hud.score.toLocaleString()}
+
+          {/* RIGHT: Per-Level Target Mission Capsule with Custom Glossy Icon */}
+          <div className="flex items-center justify-end min-w-0">
+            <div
+              className="flex items-center gap-1.5 sm:gap-2.5 pl-1.5 pr-2.5 sm:pl-2 sm:pr-3.5 py-1 rounded-2xl bg-gradient-to-b from-[#d93688] to-[#a81b64] border-2 border-[#ffaad7] shadow-[inset_0_2px_6px_rgba(85,8,48,0.45),0_3px_8px_rgba(95,10,55,0.28)] max-w-full"
+              title={`${hud.objective.label}: ${hud.objectiveRemaining} left`}
+            >
+              <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[#ffe6f3]/20 border border-white/35 flex items-center justify-center shrink-0">
+                <ObjectiveIcon
+                  objective={hud.objective}
+                  size={30}
+                  className="w-7 h-7 sm:w-8 sm:h-8"
+                />
+              </div>
+              <div className="flex flex-col items-start justify-center leading-none min-w-0">
+                {hud.objectiveRemaining <= 0 ? (
+                  <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-emerald-400 border-2 border-white text-emerald-950 shadow">
+                    <Check className="w-4 h-4 stroke-[3]" />
+                  </span>
+                ) : (
+                  <span className="font-display text-lg sm:text-xl font-bold text-white tabular-nums drop-shadow-[0_1px_2px_rgba(65,5,35,0.85)] leading-none">
+                    {formatObjectiveRemaining(hud.objective, hud.objectiveRemaining)}
+                  </span>
+                )}
+                <span className="text-[9px] sm:text-[10px] font-bold text-[#ffe2f2] leading-tight truncate max-w-[60px] sm:max-w-[76px] mt-0.5">
+                  {getObjectiveShortTag(hud.objective)}
+                </span>
+              </div>
+            </div>
           </div>
         </div>
+      </header>
 
-        {/* Bottom 3 Glossy Pink Booster Orbs (Hammer, Free Swap, Shuffle) */}
-        <div className="w-full pt-1 border-t border-white/25 flex flex-col items-center gap-1.5">
-          <div className="flex items-center justify-center gap-1.5">
-            <button
-              type="button"
-              disabled={saveData.boosters.hammer <= 0 || hud.isAnimating}
-              onClick={() => handleBoosterClick('hammer')}
-              title="Lollipop Hammer: Smash any tile"
-              className={`relative w-9 h-9 sm:w-10 sm:h-10 rounded-full border-2 flex items-center justify-center transition-transform duration-150 hover:scale-105 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-                activeBooster === 'hammer'
-                  ? 'bg-amber-400 border-white scale-110 shadow-[0_0_12px_#fde047]'
-                  : 'bg-gradient-to-b from-[#ffb3da] to-[#d93d8b] border-white/80 shadow-[0_3px_6px_rgba(80,0,40,0.45)]'
-              }`}
-            >
-              <Hammer className="w-4 h-4 text-white drop-shadow" />
-              <span className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-[#5a1746] border border-pink-200 text-[10px] font-bold text-white flex items-center justify-center tabular-nums">
-                {saveData.boosters.hammer}
-              </span>
-            </button>
+      {/* Active Booster Prompt Banner */}
+      {activeBooster && (
+        <div className="fixed top-[84px] left-1/2 -translate-x-1/2 z-20 flex items-center gap-3 px-4 py-1.5 rounded-full bg-[#e6358c] border-2 border-[#ffd6ec] text-white text-xs font-bold shadow-lg">
+          <span>
+            {activeBooster === 'hammer'
+              ? 'Tap any candy, frosting, or cage to smash it'
+              : 'Swap any two adjacent candies for free'}
+          </span>
+          <button
+            type="button"
+            onClick={() => setActiveBooster(null)}
+            className="px-2.5 py-0.5 rounded-full bg-black/25 hover:bg-black/40 text-white transition-colors cursor-pointer"
+          >
+            Cancel
+          </button>
+        </div>
+      )}
 
-            <button
-              type="button"
-              disabled={saveData.boosters.swap <= 0 || hud.isAnimating}
-              onClick={() => handleBoosterClick('swap')}
-              title="Free Swap: Swap any two adjacent candies"
-              className={`relative w-9 h-9 sm:w-10 sm:h-10 rounded-full border-2 flex items-center justify-center transition-transform duration-150 hover:scale-105 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-                activeBooster === 'swap'
-                  ? 'bg-sky-400 border-white scale-110 shadow-[0_0_12px_#38bdf8]'
-                  : 'bg-gradient-to-b from-[#ffb3da] to-[#d93d8b] border-white/80 shadow-[0_3px_6px_rgba(80,0,40,0.45)]'
-              }`}
+      {/* Floating Combo Callouts ("Sweet!", "Delicious!", "Sugar Crush!") */}
+      <div className="pointer-events-none fixed inset-0 z-20 overflow-hidden">
+        {callouts.map((c) => (
+          <div
+            key={c.id}
+            className="animate-callout-pop absolute left-1/2 top-[44%] text-center"
+          >
+            <div
+              className="font-display text-4xl sm:text-5xl font-bold drop-shadow-[0_4px_14px_rgba(0,0,0,0.75)]"
+              style={{ color: c.color }}
             >
-              <ArrowLeftRight className="w-4 h-4 text-white drop-shadow" />
-              <span className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-[#5a1746] border border-pink-200 text-[10px] font-bold text-white flex items-center justify-center tabular-nums">
-                {saveData.boosters.swap}
-              </span>
-            </button>
+              {c.text}
+            </div>
+            {c.subtext && (
+              <div className="text-xs sm:text-sm font-semibold text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)] mt-0.5">
+                {c.subtext}
+              </div>
+            )}
           </div>
+        ))}
+      </div>
 
+      {/* BOTTOM GLOSSY PINK BOOSTER PILL DOCK + SIDE BUTTONS */}
+      <div className="fixed bottom-3 left-0 right-0 z-20 px-2 sm:px-5 flex items-center justify-between gap-1 sm:gap-2 pointer-events-none">
+        {/* Bottom-Left Glossy Pink Settings Orb */}
+        <button
+          type="button"
+          onClick={() => {
+            soundEngine.playSelect();
+            setSettingsOpen((s) => !s);
+          }}
+          title="Menu & Settings"
+          aria-label="Menu and Settings"
+          className="pointer-events-auto w-10 h-10 sm:w-14 sm:h-14 rounded-full border-[3px] border-[#ffd6ec] shadow-[0_6px_14px_rgba(0,0,0,0.4),inset_0_3px_6px_rgba(255,255,255,0.65)] flex items-center justify-center transition-transform hover:scale-105 cursor-pointer shrink-0"
+          style={{
+            background: 'linear-gradient(180deg, #ff79be 0%, #df2381 100%)',
+          }}
+        >
+          <Settings className="w-5 h-5 sm:w-7 sm:h-7 text-white drop-shadow" />
+        </button>
+
+        {/* Center Glossy Bubblegum-Pink Booster Pill Dock */}
+        <div
+          className="pointer-events-auto rounded-full px-2 sm:px-4 py-1.5 sm:py-2 border-[3px] border-[#ffe3f2] shadow-[0_8px_22px_rgba(50,8,35,0.45),inset_0_3px_6px_rgba(255,255,255,0.65)] flex items-center gap-1.5 sm:gap-3.5"
+          style={{
+            background: 'linear-gradient(180deg, #ffd4ea 0%, #ff9ccf 55%, #f573b8 100%)',
+          }}
+        >
+          {/* Orb 1: Free Swap Hand (Sky Blue Rim) */}
+          <button
+            type="button"
+            disabled={saveData.boosters.swap <= 0 || hud.isAnimating}
+            onClick={() => handleBoosterClick('swap')}
+            title="Free Swap: Swap any two adjacent candies"
+            className={`relative w-9 h-9 sm:w-13 sm:h-13 rounded-full border-[3px] flex items-center justify-center transition-transform hover:scale-108 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+              activeBooster === 'swap'
+                ? 'border-white scale-110 shadow-[0_0_14px_#38bdf8]'
+                : 'border-[#bce8ff] shadow-[0_4px_8px_rgba(0,0,0,0.3)]'
+            }`}
+            style={{
+              background: 'linear-gradient(180deg, #53c8ff 0%, #1580eb 100%)',
+            }}
+          >
+            <Hand className="w-4 h-4 sm:w-6 sm:h-6 text-[#ff87be] fill-[#ffb8d9] drop-shadow" />
+            <span className="absolute -top-1 -left-1 w-4.5 h-4.5 sm:w-5 sm:h-5 rounded-full bg-[#6d1f7a] border-2 border-white text-[9px] sm:text-[10px] font-bold text-white flex items-center justify-center tabular-nums">
+              {saveData.boosters.swap}
+            </span>
+          </button>
+
+          {/* Orb 2: Board Shuffle (Violet-Blue Rim) */}
           <button
             type="button"
             disabled={saveData.boosters.shuffle <= 0 || hud.isAnimating}
             onClick={() => handleBoosterClick('shuffle')}
             title="Shuffle all candies"
-            className="relative w-9 h-9 sm:w-10 sm:h-10 rounded-full border-2 bg-gradient-to-b from-[#ffb3da] to-[#d93d8b] border-white/80 shadow-[0_3px_6px_rgba(80,0,40,0.45)] flex items-center justify-center transition-transform duration-150 hover:scale-105 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+            className="relative w-9 h-9 sm:w-13 sm:h-13 rounded-full border-[3px] border-[#c4e0ff] shadow-[0_4px_8px_rgba(0,0,0,0.3)] flex items-center justify-center transition-transform hover:scale-108 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+            style={{
+              background: 'linear-gradient(180deg, #72b2ff 0%, #4b55d6 100%)',
+            }}
           >
-            <Shuffle className="w-4 h-4 text-white drop-shadow" />
-            <span className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-[#5a1746] border border-pink-200 text-[10px] font-bold text-white flex items-center justify-center tabular-nums">
+            <Shuffle className="w-4 h-4 sm:w-6 sm:h-6 text-[#ffd6f0] drop-shadow" />
+            <span className="absolute -top-1 -left-1 w-4.5 h-4.5 sm:w-5 sm:h-5 rounded-full bg-[#6d1f7a] border-2 border-white text-[9px] sm:text-[10px] font-bold text-white flex items-center justify-center tabular-nums">
               {saveData.boosters.shuffle}
             </span>
           </button>
-        </div>
-      </aside>
 
-      {/* RIGHT SIDE CONTROLS (Top Glossy Blue Gear + Vertical Purple 3-Slot Capsule matching screenshot!) */}
-      <aside
-        aria-label="Menu and view controls"
-        className="fixed right-3 sm:right-5 top-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-3.5"
-      >
-        {/* Glossy Sky-Blue Settings Gear Orb */}
-        <button
-          type="button"
-          onClick={() => setSettingsOpen((o) => !o)}
-          title="Settings & Level Menu"
-          aria-label="Settings and Level Menu"
-          className="w-12 h-12 sm:w-14 sm:h-14 rounded-full border-[3px] border-[#ffd6ec] shadow-[0_6px_16px_rgba(0,0,0,0.55),inset_0_3px_6px_rgba(255,255,255,0.75)] flex items-center justify-center transition-transform duration-150 hover:scale-105 cursor-pointer"
-          style={{
-            background: 'linear-gradient(180deg, #5cd8ff 0%, #1690f5 65%, #0c62c7 100%)',
-          }}
-        >
-          <Settings className="w-6 h-6 sm:w-7 sm:h-7 text-white drop-shadow-[0_2px_2px_rgba(0,40,100,0.6)]" />
-        </button>
-
-        {/* Vertical Glossy Purple Capsule with 3 Circular Slots */}
-        <div
-          className="rounded-full p-2 sm:p-2.5 flex flex-col items-center gap-2.5 border-[3px] border-[#dfbeff] shadow-[0_10px_28px_rgba(0,0,0,0.6),inset_0_3px_8px_rgba(255,255,255,0.4)]"
-          style={{
-            background: 'linear-gradient(180deg, #8253aa 0%, #5b3280 55%, #422063 100%)',
-          }}
-        >
-          {/* Slot 1: Endless Level Map */}
+          {/* Orb 3: Lollipop Hammer (Emerald Green Rim) */}
           <button
             type="button"
-            onClick={() => setLevelMapOpen(true)}
-            title={`Level ${hud.levelNumber} — Open Endless Level Map`}
-            aria-label="Open Endless Level Map"
-            className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-[#361c52] hover:bg-[#4c2873] border-2 border-[#c69cf2]/70 shadow-inner flex flex-col items-center justify-center text-white transition-colors cursor-pointer"
+            disabled={saveData.boosters.hammer <= 0 || hud.isAnimating}
+            onClick={() => handleBoosterClick('hammer')}
+            title="Lollipop Hammer: Smash any candy or obstacle"
+            className={`relative w-9 h-9 sm:w-13 sm:h-13 rounded-full border-[3px] flex items-center justify-center transition-transform hover:scale-108 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+              activeBooster === 'hammer'
+                ? 'border-white scale-110 shadow-[0_0_14px_#4ade80]'
+                : 'border-[#c7ffc7] shadow-[0_4px_8px_rgba(0,0,0,0.3)]'
+            }`}
+            style={{
+              background: 'linear-gradient(180deg, #4be865 0%, #16a338 100%)',
+            }}
           >
-            <Grid2x2 className="w-4 h-4 text-pink-200" />
-            <span className="text-[9px] font-bold leading-none mt-0.5 tabular-nums">
-              L{hud.levelNumber}
+            <Hammer className="w-4 h-4 sm:w-6 sm:h-6 text-[#ff82d6] fill-[#ffd1f0] drop-shadow" />
+            <span className="absolute -top-1 -left-1 w-4.5 h-4.5 sm:w-5 sm:h-5 rounded-full bg-[#6d1f7a] border-2 border-white text-[9px] sm:text-[10px] font-bold text-white flex items-center justify-center tabular-nums">
+              {saveData.boosters.hammer}
             </span>
           </button>
 
-          {/* Slot 2: Cycle 3D Board Camera Angles */}
-          <button
-            type="button"
-            onClick={handleCycleAngle}
-            title="Switch 3D Board Angle"
-            aria-label="Switch 3D Board Angle"
-            className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-[#361c52] hover:bg-[#4c2873] border-2 border-[#c69cf2]/70 shadow-inner flex flex-col items-center justify-center text-white transition-colors cursor-pointer"
-          >
-            <Box className="w-4 h-4 text-sky-300" />
-            <span className="text-[9px] font-bold leading-none mt-0.5">3D</span>
-          </button>
-
-          {/* Slot 3: Hint */}
+          {/* Orb 4: Smart Hint (Sky Blue Rim) */}
           <button
             type="button"
             disabled={hud.isAnimating}
             onClick={() => boardRef.current?.triggerHint()}
-            title="Show Hint"
-            aria-label="Show Hint"
-            className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-[#361c52] hover:bg-[#4c2873] border-2 border-[#c69cf2]/70 shadow-inner flex flex-col items-center justify-center text-amber-300 transition-colors cursor-pointer disabled:opacity-45"
+            title="Highlight a valid move"
+            className="relative w-9 h-9 sm:w-13 sm:h-13 rounded-full border-[3px] border-[#bce8ff] shadow-[0_4px_8px_rgba(0,0,0,0.3)] flex items-center justify-center transition-transform hover:scale-108 cursor-pointer disabled:opacity-45"
+            style={{
+              background: 'linear-gradient(180deg, #4dc4ff 0%, #1577e0 100%)',
+            }}
           >
-            <Lightbulb className="w-4 h-4" />
-            <span className="text-[9px] font-bold leading-none mt-0.5 text-amber-200">
-              Hint
-            </span>
+            <Lightbulb className="w-4 h-4 sm:w-6 sm:h-6 text-amber-200 fill-amber-300 drop-shadow" />
           </button>
         </div>
-      </aside>
 
-      {/* Settings Quick Popover (from top-right blue gear button) */}
+        {/* Bottom-Right Glossy Full-Screen + Map Buttons */}
+        <div className="pointer-events-auto flex items-center gap-1 sm:gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleToggleFullScreen}
+            title={fullScreenMode ? 'Exit Full Screen' : 'Full Screen Board'}
+            aria-label={fullScreenMode ? 'Exit Full Screen' : 'Full Screen Board'}
+            className="w-10 h-10 sm:w-14 sm:h-14 rounded-full border-[3px] border-[#bce8ff] shadow-[0_6px_14px_rgba(0,0,0,0.4),inset_0_3px_6px_rgba(255,255,255,0.6)] flex items-center justify-center transition-transform hover:scale-105 cursor-pointer"
+            style={{
+              background: fullScreenMode
+                ? 'linear-gradient(180deg, #ff6db8 0%, #c81d77 100%)'
+                : 'linear-gradient(180deg, #38bdf8 0%, #1d6fe0 100%)',
+            }}
+          >
+            {fullScreenMode ? (
+              <Minimize2 className="w-4.5 h-4.5 sm:w-6 sm:h-6 text-white drop-shadow" />
+            ) : (
+              <Maximize2 className="w-4.5 h-4.5 sm:w-6 sm:h-6 text-white drop-shadow" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playSelect();
+              setScreen('map');
+            }}
+            title="Back to Level Saga Map"
+            aria-label="Back to Level Saga Map"
+            className="w-10 h-10 sm:w-14 sm:h-14 rounded-full border-[3px] border-[#ffd6ec] shadow-[0_6px_14px_rgba(0,0,0,0.4),inset_0_3px_6px_rgba(255,255,255,0.65)] flex items-center justify-center transition-transform hover:scale-105 cursor-pointer"
+            style={{
+              background: 'linear-gradient(180deg, #9d68e8 0%, #632db0 100%)',
+            }}
+          >
+            <MapIcon className="w-4.5 h-4.5 sm:w-6 sm:h-6 text-white drop-shadow" />
+          </button>
+        </div>
+      </div>
+
+      {/* Play Page Settings Popover (Clean: Sound, Theme, Map, Home, Restart) */}
       {settingsOpen && (
         <div
-          className="fixed right-20 top-1/2 -translate-y-1/2 z-30 w-60 rounded-2xl bg-[#2a1038] border-2 border-pink-300/40 shadow-2xl p-4"
+          className="fixed bottom-20 left-3 sm:left-5 z-30 w-64 rounded-2xl bg-[#2b103a] border-2 border-[#ffb8de] shadow-2xl p-4"
           role="dialog"
-          aria-label="Game Settings"
+          aria-label="Play Settings"
         >
           <div className="flex items-center justify-between mb-3">
-            <div>
-              <div className="font-display text-base font-bold text-white leading-tight">
-                Level {hud.levelNumber}
-              </div>
-              <div className="text-[11px] text-pink-200/80">{hud.shapeName}</div>
-            </div>
+            <span className="font-display text-base font-bold text-white">Settings</span>
             <button
               type="button"
               onClick={() => setSettingsOpen(false)}
@@ -474,20 +734,56 @@ export default function App() {
 
             <button
               type="button"
+              onClick={handleToggleMusic}
+              className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold text-white cursor-pointer"
+            >
+              <span>Candy Music</span>
+              <Music
+                className={`w-4 h-4 ${
+                  saveData.musicEnabled && !saveData.muted ? 'text-amber-300' : 'text-white/40'
+                }`}
+              />
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                handleChangeTheme(sceneTheme === 'meadow' ? 'factory' : 'meadow')
+              }
+              className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold text-white cursor-pointer"
+            >
+              <span>Theme: {sceneTheme === 'meadow' ? 'Sunny Meadow' : 'Candy Factory'}</span>
+              <Sun className="w-4 h-4 text-amber-300" />
+            </button>
+
+            <button
+              type="button"
               onClick={() => {
                 setSettingsOpen(false);
-                setLevelMapOpen(true);
+                setScreen('map');
               }}
               className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold text-white cursor-pointer"
             >
-              <span>Endless Level Map</span>
-              <Grid2x2 className="w-4 h-4 text-pink-300" />
+              <span>Level Saga Map</span>
+              <MapIcon className="w-4 h-4 text-sky-300" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSettingsOpen(false);
+                setScreen('home');
+              }}
+              className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold text-white cursor-pointer"
+            >
+              <span>Home Page</span>
+              <Home className="w-4 h-4 text-pink-300" />
             </button>
 
             <button
               type="button"
               onClick={handleReplay}
-              className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-pink-600/80 hover:bg-pink-500 text-xs font-semibold text-white cursor-pointer"
+              className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-pink-600 hover:bg-pink-500 text-xs font-bold text-white cursor-pointer"
             >
               <span>Restart Level</span>
               <RotateCcw className="w-4 h-4" />
@@ -495,103 +791,6 @@ export default function App() {
           </div>
         </div>
       )}
-
-      {/* Active Booster Prompt Banner */}
-      {activeBooster && (
-        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-3 px-4 py-1.5 rounded-full bg-[#e63e90] border-2 border-[#ffd4ea] text-white text-xs font-bold shadow-lg">
-          <span>
-            {activeBooster === 'hammer'
-              ? 'Tap any candy, frosting, or cage to smash it'
-              : 'Swap any two adjacent candies for free'}
-          </span>
-          <button
-            type="button"
-            onClick={() => setActiveBooster(null)}
-            className="px-2.5 py-0.5 rounded-full bg-black/25 hover:bg-black/40 text-white transition-colors cursor-pointer"
-          >
-            Cancel
-          </button>
-        </div>
-      )}
-
-      {/* Floating Combo Callouts ("Sweet!", "Delicious!", "Sugar Crush!") */}
-      <div className="pointer-events-none fixed inset-0 z-20 overflow-hidden">
-        {callouts.map((c) => (
-          <div
-            key={c.id}
-            className="animate-callout-pop absolute left-1/2 top-[44%] text-center"
-          >
-            <div
-              className="font-display text-4xl sm:text-5xl font-bold drop-shadow-[0_4px_14px_rgba(0,0,0,0.8)]"
-              style={{ color: c.color }}
-            >
-              {c.text}
-            </div>
-            {c.subtext && (
-              <div className="text-xs sm:text-sm font-semibold text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)] mt-0.5">
-                {c.subtext}
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
-
-      {/* Collapsible Bottom 3D Board Angle Dock (Lets user switch any 3D angle or hide for pure screenshot view!) */}
-      <div
-        className={`fixed bottom-2.5 left-1/2 z-20 -translate-x-1/2 transition-transform duration-300 ease-out ${
-          angleDockOpen ? 'translate-y-0' : 'translate-y-[calc(100%-24px)]'
-        }`}
-      >
-        <div className="flex justify-center mb-1">
-          <button
-            type="button"
-            onClick={() => setAngleDockOpen((v) => !v)}
-            className="px-3 py-0.5 rounded-t-xl rounded-b-md bg-[#2b1038]/92 hover:bg-[#3d1750] border border-pink-300/35 text-[10px] font-semibold text-pink-100 flex items-center gap-1 cursor-pointer whitespace-nowrap"
-          >
-            {angleDockOpen ? (
-              <>
-                <ChevronDown className="w-3 h-3" />
-                Hide Angles (H)
-              </>
-            ) : (
-              <>
-                <ChevronUp className="w-3 h-3" />
-                Board Angles
-              </>
-            )}
-          </button>
-        </div>
-
-        <div className="rounded-2xl bg-[#271033]/94 border-2 border-pink-300/35 shadow-2xl px-2.5 py-1.5 flex items-center gap-1 overflow-x-auto max-w-[92vw]">
-          {BOARD_ANGLE_PRESETS.map((preset) => {
-            const active = boardAngle === preset.id;
-            return (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() => handleSelectAngle(preset.id)}
-                title={preset.description}
-                className={`px-3 py-1 rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  active
-                    ? 'bg-gradient-to-b from-[#ff71b8] to-[#de3288] text-white border border-[#ffd6ec]'
-                    : 'text-pink-100/80 hover:text-white hover:bg-white/10'
-                }`}
-              >
-                {preset.shortLabel}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Endless Level Map Modal */}
-      <LevelMapModal
-        open={levelMapOpen}
-        currentLevel={levelNumber}
-        saveData={saveData}
-        onSelectLevel={handleSelectLevel}
-        onClose={() => setLevelMapOpen(false)}
-      />
 
       {/* Victory / Out-of-Moves Modal */}
       <ResultModal
@@ -602,7 +801,32 @@ export default function App() {
         highScore={saveData.levelHighScores[levelNumber] ?? 0}
         onNextLevel={handleNextLevel}
         onReplay={handleReplay}
+        onBackToMap={() => {
+          setResultModal(null);
+          setScreen('map');
+        }}
       />
+
+      {/* Full-Screen Interstitial Video Ad Overlay (Google IMA web test player; Android uses native Google Mobile Ads SDK) */}
+      <InterstitialVideoAdOverlay
+        open={Boolean(interstitialSession)}
+        onFinish={() => {
+          const done = interstitialSession?.onDone;
+          setInterstitialSession(null);
+          done?.();
+        }}
+      />
+
+      {/* Quick Glossy Level Loading Screen while 3D Board Initializes */}
+      {levelLoading && (
+        <LoadingScreen
+          mode="level"
+          levelNumber={levelLoading.levelNumber}
+          shapeName={levelLoading.shapeName}
+          paletteName={levelLoading.paletteName}
+          onComplete={() => setLevelLoading(null)}
+        />
+      )}
     </div>
   );
 }

@@ -42,12 +42,12 @@ function createCaramelTableTexture(maxAnisotropy: number): THREE.CanvasTexture {
   canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
 
-  // Rich warm golden-caramel tabletop glow directly matching the screenshot foreground
+  // Vibrant warm golden-caramel tabletop glow
   const grad = ctx.createRadialGradient(256, 256, 30, 256, 256, 360);
-  grad.addColorStop(0, '#c86c3c');
-  grad.addColorStop(0.45, '#8a3d24');
-  grad.addColorStop(0.8, '#461a1b');
-  grad.addColorStop(1, '#1e0a1a');
+  grad.addColorStop(0, '#f28c38');
+  grad.addColorStop(0.45, '#b84b2c');
+  grad.addColorStop(0.8, '#5e1c36');
+  grad.addColorStop(1, '#2d0c30');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 512, 512);
 
@@ -128,36 +128,36 @@ export function createCandyFactoryBackdrop(
   contactMesh.position.set(0, -4.32, 0.15);
   group.add(contactMesh);
 
-  // --- Shared Factory Materials ---
+  // --- Shared Vibrant Factory Materials ---
   const pinkEnamelMat = trackMat(
     new THREE.MeshPhysicalMaterial({
-      color: 0xe64d9c,
-      emissive: 0x3b0b28,
-      emissiveIntensity: 0.35,
-      roughness: 0.18,
-      metalness: 0.15,
+      color: 0xff2b9e,
+      emissive: 0x6b0842,
+      emissiveIntensity: 0.42,
+      roughness: 0.14,
+      metalness: 0.14,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.1,
+      clearcoatRoughness: 0.06,
     })
   );
 
   const plumMetalMat = trackMat(
     new THREE.MeshPhysicalMaterial({
-      color: 0x9b4ba8,
-      emissive: 0x260c36,
-      emissiveIntensity: 0.3,
-      roughness: 0.28,
-      metalness: 0.35,
-      clearcoat: 0.65,
+      color: 0xb038e0,
+      emissive: 0x3b0b5e,
+      emissiveIntensity: 0.38,
+      roughness: 0.22,
+      metalness: 0.3,
+      clearcoat: 0.85,
     })
   );
 
   const brassMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xf0ad4e,
-      emissive: 0x3b2104,
-      emissiveIntensity: 0.25,
-      roughness: 0.22,
+      color: 0xffc13b,
+      emissive: 0x5c3200,
+      emissiveIntensity: 0.32,
+      roughness: 0.18,
       metalness: 0.85,
     })
   );
